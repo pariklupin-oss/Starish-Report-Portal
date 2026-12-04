@@ -765,7 +765,11 @@ async function setupDieselOpening(f,preview){
  const date=f.elements.namedItem('date'),oc=f.elements.namedItem('Opening Cans'),ob=f.elements.namedItem('Opening Barrels');let manual=false,auto=['',''],seq=0;
  [oc,ob].forEach(el=>el.addEventListener('input',()=>{manual=true;}));
  const num=v=>{const x=parseFloat(v);return Number.isFinite(x)?x:0;};
- const closing=x=>{const g=k=>num(x.fields?.[k]);return [g('Opening Cans')+g('Received Cans')-g('Issued Cans'),g('Opening Barrels')+g('Received Barrels')-g('Issued Barrels')];};
+ const has=(x,k)=>x.fields&&String(x.fields[k]??'').trim()!=='';
+ const toCB=L=>{L=Math.max(0,Math.round(L*100)/100);for(let br=Math.floor(L/100)/2;br>=0;br-=0.5){const rest=L-br*200,c=rest/35;if(Math.abs(c*2-Math.round(c*2))<1e-6)return [Math.round(c*2)/2,br];}const br=Math.floor(L/200);return [Math.round((L-br*200)/35*100)/100,br];};
+ const closing=x=>{const g=k=>num(x.fields?.[k]);
+  if(has(x,'Opening Litres'))return toCB(g('Opening Litres')+g('Received Litres')-g('Issued Litres'));   // litres = what the report shows
+  return [g('Opening Cans')+g('Received Cans')-g('Issued Cans'),g('Opening Barrels')+g('Received Barrels')-g('Issued Barrels')];};
  const pick=list=>{const d=date.value;let best=null,bi=-1;list.forEach((x,i)=>{if(x.type!=='Diesel Consumption'||!x.date||x.date>d)return;if(!best||x.date>best.date||(x.date===best.date&&i>bi)){best=x;bi=i;}});return best;};
  async function run(){
   const my=++seq,note=f.querySelector('#dieselOpeningNote');if(!note)return;
