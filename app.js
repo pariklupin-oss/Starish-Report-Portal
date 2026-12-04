@@ -854,7 +854,7 @@ function homeHtml(){
   ['task','Tasks done',ts.total?ts.done+'/'+ts.total:'0',ts.pending?ts.pending+' still pending':'all clear','data-tab="Tasks"','teal'],
   ['alert','Overdue tasks',ts.overdue||0,ts.overdue?'need attention':'nothing overdue','data-tab="Tasks"',ts.overdue?'red':'teal'],
   admin()?['check','Awaiting review',awaiting,'entries not yet approved','data-home-go="Reports"','amber']:['bell','Unread alerts',unread,'notifications','data-tab="Notifications"','amber']];
- const entryTypes=types.filter(t=>reportPermission('entry',t)&&t!=='Maintenance Timesheet');
+ const entryTypes=types.filter(t=>reportPermission('entry',t)&&!homeNoEntry(t));
  const favs=favReports().filter(t=>rpAvailable().includes(t));
  const shown=[...new Set([...favs,...visibleTypes()])].filter(t=>types.includes(t));
  const byType={};reports.forEach(r=>{(byType[r.type]=byType[r.type]||[]).push(r);});
@@ -867,7 +867,9 @@ function homeHtml(){
  ${entryTypes.length?`<div class="home-section-head"><h3>Quick entry</h3><small>Tap to open the form</small></div><div class="home-quick">${entryTypes.map(t=>`<button type="button" class="home-qbtn tone-${rpGroupOf(t).tone}" data-home-entry="${esc(t)}"><span class="ui-chip">${uiSvg(rpIconOf(t))}</span><span>${esc(t)}</span>${uiSvg('plus','ui-ic home-qplus')}</button>`).join('')}</div>`:''}
  ${cards?`<div class="home-section-head"><h3>Reports</h3><small>${favs.length?'Favourites first · ':''}Tap a card for full details</small></div><div class="home-rgrid">${cards}</div>`:''}
  </section>`;}
-function homeNewEntry(){const list=types.filter(t=>reportPermission('entry',t)&&t!=='Maintenance Timesheet');if(list.length===1){reportType=list[0];entryForm();return;}openPicker({title:'New entry — choose a form',options:list,onPick:t=>{reportType=t;pushRecent(t);entryForm();},entryMode:true});}
+/* 04-12-2026: Loading Timesheet comes from the Loading app and Daily Dispatch from its source sheet — no portal entry form on Home. */
+function homeNoEntry(t){return ['Maintenance Timesheet','Loading Timesheet','Daily Dispatch'].includes(t);}
+function homeNewEntry(){const list=types.filter(t=>reportPermission('entry',t)&&!homeNoEntry(t));if(list.length===1){reportType=list[0];entryForm();return;}openPicker({title:'New entry — choose a form',options:list,onPick:t=>{reportType=t;pushRecent(t);entryForm();},entryMode:true});}
 
 /* ---- report picker (bottom sheet on phones) ---- */
 function rpAvailable(){return [...visibleTypes(),...(canViewTaskReport()?['Task Report']:[]),...(canViewReel()?[REEL]:[]),...(canViewGlueReel()?[GLUE_REEL]:[]),...(canViewBoard()?[BOARD]:[])];}
