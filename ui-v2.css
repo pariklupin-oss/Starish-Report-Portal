@@ -179,3 +179,11 @@ body.rp-open{overflow:hidden}
 /* quick date chips on every screen (04-12-2026) */
 @media(min-width:769px){#filters.filters{flex-wrap:wrap}#filters .mobile-date-shortcuts{display:flex!important;flex-basis:100%;gap:8px;margin-top:2px}#filters .mobile-date-shortcuts button{padding:7px 14px;font-size:13px;border-radius:20px}}
 @media(max-width:768px){#filters .mobile-date-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+
+/* Analysis statistics (04-12-2026) */
+.stats-card h3{font-size:15px;margin:14px 0 4px}
+.stat-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px;margin:8px 0 6px}
+.stat-tile{border:1px solid #dbe5ef;border-radius:10px;padding:8px 10px;background:#f7fafd}
+.stat-tile small{display:block;font-size:11px;color:#647789;text-transform:uppercase;letter-spacing:.4px}
+.stat-tile b{font-size:19px;color:#14334b}
+.stat-tile.avg b{color:#e07a10}.stat-tile.med b{color:#6a3fb5}.stat-tile.bad b{color:#e0533d}.stat-tile.good b{color:#138a5b}
