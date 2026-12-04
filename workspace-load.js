@@ -3,6 +3,7 @@ export function workspaceGroup(view) {
  if (['Reports','Analysis','Machine Breakdown'].includes(view)) return 'reports';
  if (['Quality','Quality Issues'].includes(view)) return 'quality';
  if (view === 'Tasks') return 'tasks';
+ if (view === 'Home') return 'home';
  if (view === 'Maintenance Complaints') return 'complaints';
  return '';
 }
@@ -10,7 +11,9 @@ export function workspaceNeedsReload(state, request) {
  const group=workspaceGroup(request.view);
  if(!state || !group) return false;
  if(state._workspaceFrom!==undefined && (state._workspaceFrom!==request.from || state._workspaceTo!==request.to)) return true;
- return !!state.workspaceView && workspaceGroup(state.workspaceView)!==group;
+ const have=state.workspaceView?workspaceGroup(state.workspaceView):'';
+ if(have==='home'&&group==='reports') return false; // Home already holds the reports of these dates
+ return !!state.workspaceView && have!==group;
 }
 export function createWorkspaceLoader({getRequest,requestKey,fetchWorkspace}) {
  let active=null;
