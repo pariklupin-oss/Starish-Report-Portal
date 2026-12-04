@@ -81,17 +81,22 @@ let workspaceRevision=0;
 function api(action,data={},mutation=false){if(mutation||action==='markRead'||action==='logout')workspaceRevision++;const url=window.PORTAL_CONFIG?.apiUrl;
  if(!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(url||''))return Promise.reject(Error('Set the NEW portal Apps Script URL in config.js first.'));
  if(!navigator.onLine)return Promise.reject(Error('Internet is required to read or save data.'));
- const nonce=Array.from(crypto.getRandomValues(new Uint8Array(24)),v=>v.toString(16).padStart(2,'0')).join(''),requestId=crypto.randomUUID();
- return new Promise((resolve,reject)=>{const frame=document.createElement('iframe'),form=document.createElement('form'),input=document.createElement('input');frame.name='api_'+nonce;frame.hidden=true;form.hidden=true;form.method='POST';form.action=url;form.target=frame.name;input.type='hidden';input.name='payload';input.value=JSON.stringify({action,data,token,nonce,requestId,origin:location.origin});form.append(input);
+ const requestId=crypto.randomUUID();
+ // 04-12-2026: if Google returns an error page instead of our reply (server did not run), retry quickly with the SAME requestId (server ignores duplicates) instead of waiting 90 s.
+ const once=attempt=>new Promise((resolve,reject)=>{const nonce=Array.from(crypto.getRandomValues(new Uint8Array(24)),v=>v.toString(16).padStart(2,'0')).join('');const frame=document.createElement('iframe'),form=document.createElement('form'),input=document.createElement('input');frame.name='api_'+nonce;frame.hidden=true;form.hidden=true;form.method='POST';form.action=url;form.target=frame.name;input.type='hidden';input.name='payload';input.value=JSON.stringify({action,data,token,nonce,requestId,origin:location.origin,attempt});form.append(input);
+ let submitted=false,noReply=null;
  const timeout=setTimeout(()=>finish(Error(mutation?'Save confirmation timed out. Refresh and check the record before retrying.':'The portal server is taking too long. Check your internet and try again.')),90000);
  function receive(e){let host;try{const u=new URL(e.origin);if(u.protocol!=='https:')return;host=u.hostname;}catch{return;}
  if(!(host==='script.google.com'||host==='script.googleusercontent.com'||host.endsWith('.googleusercontent.com')))return;
  if(e.data?.channel!=='starish-api'||e.data.nonce!==nonce)return;
  if(e.data.result?.ok)finish(null,e.data.result);else finish(Error(e.data.result?.error||'Request failed'));
  }
- function finish(error,result){clearTimeout(timeout);window.removeEventListener('message',receive);form.remove();frame.remove();error?reject(error):resolve(result);}
- window.addEventListener('message',receive);document.body.append(frame,form);form.submit();
+ frame.addEventListener('load',()=>{if(!submitted)return;try{if(frame.contentWindow.location.href==='about:blank')return;}catch{}clearTimeout(noReply);noReply=setTimeout(()=>finish(Object.assign(Error('NO_REPLY'),{noReply:true})),4000);});
+ function finish(error,result){clearTimeout(timeout);clearTimeout(noReply);window.removeEventListener('message',receive);form.remove();frame.remove();error?reject(error):resolve(result);}
+ window.addEventListener('message',receive);document.body.append(frame,form);submitted=true;form.submit();
  });
+ const run=attempt=>once(attempt).catch(e=>{if(e&&e.noReply){if(attempt<2)return new Promise(r=>setTimeout(r,800*(attempt+1))).then(()=>run(attempt+1));throw Error(mutation?'Server did not respond (Google error). Refresh and check the record, then save again if it is missing.':'Server did not respond. Please try again.');}throw e;});
+ return run(0);
 }
 async function fetchWorkspace(request){if(!token||request.session!==token)return;const started=performance.now();busy=true;document.body.classList.add('ws-updating');if(!state){const cached=wsCacheGet(request);if(cached){state=cached;$('#login').hidden=true;$('#shell').hidden=false;$('#logout').hidden=false;try{render();}catch(e){state=null;}}}$('#refresh').disabled=true;const oldLabel=$('#refresh').textContent;$('#refresh').textContent='Loading…';if(!state&&token){$('#login').hidden=true;$('#shell').hidden=false;$('#content').innerHTML='<div class="card ui-skeleton"><b>Loading your reports and tasks…</b><span></span><span></span><span></span></div>';}try{const r=await api('workspace',{from:request.from,to:request.to,view:request.view});if(!token||request.session!==token)return;state=r;state._workspaceFrom=request.from;state._workspaceTo=request.to;wsCacheSet(request,r);console.info('Portal workspace '+request.view+' loaded in '+Math.round(performance.now()-started)+' ms');$('#login').hidden=true;$('#shell').hidden=false;$('#logout').hidden=false;$('#identity').textContent=r.user.name;render();}catch(e){if(/Login expired|Account inactive/.test(e.message))signoutLocal();else if(!state&&token)$('#content').innerHTML=`<div class="card"><b>Reports and tasks could not be loaded.</b><p>${esc(e.message)}</p><button id="retryLoad">Try again</button></div>`;message(e.message);}finally{busy=false;document.body.classList.remove('ws-updating');$('#refresh').disabled=false;$('#refresh').textContent=oldLabel;const retry=$('#retryLoad');if(retry)retry.onclick=load;}}
 const load=createWorkspaceLoader({getRequest:()=>({from:$('#from').value,to:$('#to').value,view:tab,revision:workspaceRevision,session:token}),requestKey:r=>JSON.stringify([r.from,r.to,workspaceGroup(r.view)||r.view,r.revision,r.session]),fetchWorkspace});
@@ -920,7 +925,7 @@ function setupStockOpening(f,type){
  async function run(){
   const my=++seq;if(mat&&!mat.value){note.textContent='Choose the material to fetch its opening stock.';return;}
   let prev=pick(state.reports||[]),value=prev?closing(prev):null,from=prev?prev.date:'';
-  if(!prev){note.textContent='Looking up the previous closing…';
+  if(!prev){note.textContent='Looking up the previous closing…';setTimeout(()=>{if(my===seq&&f.isConnected&&/^Looking up/.test(note.textContent))note.textContent='Previous closing could not be fetched right now. Check the opening before saving.';},20000);
    try{if(type==='Waste Bundle'){const w=await api('wasteOpening',{date:date.value});if(w&&w.opening!==null&&w.opening!==undefined){value=Number(w.opening);from=w.fromDate||'';}}}catch(e){}
    if(value===null){try{const d=new Date(date.value+'T00:00:00');d.setDate(d.getDate()-60);const snap=await api('exportReports',{from:d.toISOString().slice(0,10),to:date.value,type,shift:'All',review:'All statuses',includeHistory:false});prev=pick(snap.reports||[]);if(prev){value=closing(prev);from=prev.date;}}catch(e){}}}
   if(my!==seq||!f.isConnected)return;
