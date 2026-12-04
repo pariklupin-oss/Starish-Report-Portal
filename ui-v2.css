@@ -175,3 +175,7 @@ body.rp-open{overflow:hidden}
 #content .home-hero small{color:#f2c79b!important}
 #content .home-hero p{color:#d4dde1!important}
 @media(max-width:768px){#content .home-hero h2{font-size:23px}}
+
+/* quick date chips on every screen (04-12-2026) */
+@media(min-width:769px){#filters.filters{flex-wrap:wrap}#filters .mobile-date-shortcuts{display:flex!important;flex-basis:100%;gap:8px;margin-top:2px}#filters .mobile-date-shortcuts button{padding:7px 14px;font-size:13px;border-radius:20px}}
+@media(max-width:768px){#filters .mobile-date-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
