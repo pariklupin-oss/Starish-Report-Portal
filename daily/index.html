@@ -237,7 +237,7 @@ $('#install').onclick=async()=>{if(installEvt){installEvt.prompt();await install
 if(!standalone&&/iphone|ipad|ipod/i.test(navigator.userAgent)){let seen='';try{seen=localStorage.getItem('dr-ios-tip')||'';}catch{}if(!seen)$('#iosTip').hidden=false;}
 $('#iosClose').onclick=()=>{$('#iosTip').hidden=true;try{localStorage.setItem('dr-ios-tip','1');}catch{}};
 
-try{const c=JSON.parse(localStorage.getItem('dr-cache')||'null');if(token&&c&&c.day===S.day&&c.data&&c.data.me){S.data=c.data;showApp();}}catch{}
+try{const c=JSON.parse(localStorage.getItem('dr-cache')||'null');if(token&&c&&c.data&&c.data.me){if(c.day===S.day)S.data=c.data;else{/* 05-12-2026: new day — show today's daily list from the last copy while the server answers (buttons appear after it answers) */S.data=Object.assign({},c.data,{tasks:(c.data.routines||[]).map(r=>({id:'prov-'+r.id,title:r.title,description:'Daily routine',status:'Pending',routineId:r.id})),teamTasks:[],_stale:true});}showApp();}}catch{}
 load();
 </script>
 </body></html>
