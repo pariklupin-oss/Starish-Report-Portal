@@ -1,6 +1,7 @@
 // PDF for the stage-wise pending report (Production Reports > Pending). 07-12-2026
 // Landscape A4, all columns on one page width, rows wrap, header repeats on every page.
-// data = {title, subtitle, filters, columns:[{key,label,w,align}], rows:[{...}], summary:{columns, rows}, generated}
+// data = {title, subtitle, filters, columns:[{key,label,w,align}], sections:[{title, rows}], summary:{columns, rows}, generated}
+// Each section (process / stage) starts on its own page.
 export async function createPendingPdf(data, regularBytes, boldBytes) {
  const {PDFDocument, rgb} = globalThis.PDFLib, doc = await PDFDocument.create();
  doc.registerFontkit(globalThis.fontkit);
@@ -9,7 +10,7 @@ export async function createPendingPdf(data, regularBytes, boldBytes) {
  const NAVY = rgb(.11, .16, .24), HEAD = rgb(.98, .89, .80), ZEBRA = rgb(.985, .965, .94), TODAY = rgb(1, .93, .84), LINE = rgb(.78, .74, .68), INK = rgb(.1, .1, .1), MUTED = rgb(.4, .4, .4);
  const text = v => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
  const pages = [];
- let page, y;
+ let page, y, pageTitle = data.title;
 
  function wrap(v, width, f) {
   const words = text(v).split(' '), out = []; let line = '';
@@ -57,7 +58,7 @@ export async function createPendingPdf(data, regularBytes, boldBytes) {
   page = doc.addPage([W, H]); pages.push(page);
   page.drawRectangle({x: 0, y: H - 46, width: W, height: 46, color: NAVY});
   page.drawText('STARISH AUTOPAC PVT. LTD.', {x: M, y: H - 20, size: 9, font: bold, color: rgb(.98, .75, .55)});
-  page.drawText(text(data.title), {x: M, y: H - 37, size: 14, font: bold, color: rgb(1, 1, 1)});
+  page.drawText(text(pageTitle), {x: M, y: H - 37, size: 14, font: bold, color: rgb(1, 1, 1)});
   const g = 'Generated: ' + text(data.generated), gw = font.widthOfTextAtSize(g, 8);
   page.drawText(g, {x: W - M - gw, y: H - 20, size: 8, font, color: rgb(.85, .88, .92)});
   y = H - 58;
@@ -65,9 +66,9 @@ export async function createPendingPdf(data, regularBytes, boldBytes) {
   if (sub) { page.drawText(sub, {x: M, y: y - 8, size: 8, font, color: MUTED}); y -= 16; }
  }
 
- newPage();
- table(data.columns, data.rows);
- if (data.summary) table(data.summary.columns, data.summary.rows, {title: 'Stage summary'});
+ const sections = data.sections || [{title: data.title, rows: data.rows || []}];
+ if (data.summary) { pageTitle = data.title; newPage(); table(data.summary.columns, data.summary.rows, {title: 'Stage summary'}); }
+ for (const sec of sections) { pageTitle = sec.title; newPage(); table(data.columns, sec.rows); }
  pages.forEach((p, i) => {
   const s = 'Highlighted rows = arrived today (previous process completed today).   Page ' + (i + 1) + ' of ' + pages.length;
   p.drawText(s, {x: M, y: 16, size: 7.5, font, color: MUTED});
