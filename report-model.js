@@ -147,16 +147,27 @@ export function summary(type, entries, changeover = '2026-09-10') {
             add('Invalid times', hs.filter(v => !Number.isFinite(v)).length);
     }
     else if (type === 'Diesel Consumption') {
+        // 07-12-2026: show the opening too, so Opening + Received - Issued = Latest closing is visible
+        const first = [...rows].sort((a, b) => a.date.localeCompare(b.date) || String(a.at||'').localeCompare(String(b.at||'')))[0];
+        const op = first ? number(first.fields, 'Opening Litres') : null;
+        add('Opening (litres)', op === null ? 'Missing' : fmt(op, 2));
         add('Received (litres)', fmt(sum('Received Litres'), 2));
         add('Issued (litres)', fmt(sum('Issued Litres'), 2));
         const last = [...rows].sort((a, b) => b.date.localeCompare(a.date) || String(b.at||'').localeCompare(String(a.at||'')))[0];
         add('Latest closing (litres)', derived(last)['Closing Litres']);
+        const cl = Number(derived(last)['Closing Litres']), calc = op === null ? NaN : op + sum('Received Litres') - sum('Issued Litres');
+        if (Number.isFinite(cl) && Number.isFinite(calc) && Math.abs(calc - cl) > 0.5) add('Stock mismatch (litres)', fmt(cl - calc, 2));
     }
     else if (type === 'Waste Bundle') {
+        const first = [...rows].sort((a, b) => a.date.localeCompare(b.date) || String(a.at||'').localeCompare(String(b.at||'')))[0];
+        const op = first ? number(first.fields, 'Opening Bundles') : null;
+        add('Opening bundles', op === null ? 'Missing' : fmt(op));
         add('Bundles in', fmt(sum('In Bundles')));
         add('Bundles out', fmt(sum('Out Bundles')));
         const last = [...rows].sort((a, b) => b.date.localeCompare(a.date) || String(b.at||'').localeCompare(String(a.at||'')))[0];
         add('Latest closing', derived(last)['Closing Bundles']);
+        const cl = Number(derived(last)['Closing Bundles']), calc = op === null ? NaN : op + sum('In Bundles') - sum('Out Bundles');
+        if (Number.isFinite(cl) && Number.isFinite(calc) && Math.abs(calc - cl) > 0.5) add('Stock mismatch (bundles)', fmt(cl - calc));
     }
     else if (type === 'Daily Dispatch') {
         add('Invoices', rows.length);
