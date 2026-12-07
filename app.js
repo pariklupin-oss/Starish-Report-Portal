@@ -882,27 +882,31 @@ document.addEventListener('click',e=>{if(e.target.id!=='xAnalysisCsv'||!xAnalysi
 
 /* ---- Diesel Consumption: half can / half barrel allowed + opening = previous closing (04-12-2026) ---- */
 async function setupDieselOpening(f,preview){
- const date=f.elements.namedItem('date'),oc=f.elements.namedItem('Opening Cans'),ob=f.elements.namedItem('Opening Barrels');let manual=false,auto=['',''],seq=0;
- [oc,ob].forEach(el=>el.addEventListener('input',()=>{manual=true;}));
+ /* 07-12-2026: opening is always the latest closing (same day too, by save time) and cannot be typed for a new entry.
+    Earlier the 2nd entry of a day got the previous day's closing and created stock mismatches. */
+ const date=f.elements.namedItem('date'),oc=f.elements.namedItem('Opening Cans'),ob=f.elements.namedItem('Opening Barrels');let seq=0;
+ const lock=on=>[oc,ob].forEach(el=>{el.readOnly=on;el.style.background=on?'#eef2f6':'';el.title=on?'Opening comes from the latest closing. Use Correction on the old entry if it is wrong.':'';});
  const num=v=>{const x=parseFloat(v);return Number.isFinite(x)?x:0;};
  const has=(x,k)=>x.fields&&String(x.fields[k]??'').trim()!=='';
  const toCB=L=>{L=Math.max(0,Math.round(L*100)/100);for(let br=Math.floor(L/100)/2;br>=0;br-=0.5){const rest=L-br*200,c=rest/35;if(Math.abs(c*2-Math.round(c*2))<1e-6)return [Math.round(c*2)/2,br];}const br=Math.floor(L/200);return [Math.round((L-br*200)/35*100)/100,br];};
  const closing=x=>{const g=k=>num(x.fields?.[k]);
-  if(has(x,'Opening Litres'))return toCB(g('Opening Litres')+g('Received Litres')-g('Issued Litres'));   // litres = what the report shows
+  if(has(x,'Opening Litres'))return toCB(g('Opening Litres')+g('Received Litres')-g('Issued Litres'));
   return [g('Opening Cans')+g('Received Cans')-g('Issued Cans'),g('Opening Barrels')+g('Received Barrels')-g('Issued Barrels')];};
- const pick=list=>{const d=date.value;let best=null,bi=-1;list.forEach((x,i)=>{if(x.type!=='Diesel Consumption'||!x.date||x.date>d)return;if(!best||x.date>best.date||(x.date===best.date&&i>bi)){best=x;bi=i;}});return best;};
+ const live=x=>x&&x.type==='Diesel Consumption'&&x.date&&!x.portalDeleted&&x.active!==false&&!/deleted|removed/i.test(String(x.status||x.reviewStatus||''));
+ const later=(a,b)=>a.date!==b.date?a.date>b.date:String(a.at||a.updatedAt||a.createdAt||'')>String(b.at||b.updatedAt||b.createdAt||'');
+ const pick=list=>{const d=date.value;let best=null;(list||[]).forEach(x=>{if(!live(x)||x.date>d)return;if(!best||later(x,best))best=x;});return best;};
  async function run(){
   const my=++seq,note=f.querySelector('#dieselOpeningNote');if(!note)return;
-  let prev=pick(state.reports||[]);
-  if(!prev){note.textContent='Looking up the previous closing…';
-   try{const d=new Date(date.value+'T00:00:00');d.setDate(d.getDate()-45);const from=d.toISOString().slice(0,10);
-    const snap=await api('exportReports',{from,to:date.value,type:'Diesel Consumption',shift:'All',review:'All statuses',includeHistory:false});
-    prev=pick(snap.reports||[]);}catch(e){}}
+  lock(true);note.textContent='Fetching opening from the latest closing…';
+  let list=[...(state.reports||[])];
+  try{const d=new Date(date.value+'T00:00:00');d.setDate(d.getDate()-45);
+   const snap=await api('exportReports',{from:d.toISOString().slice(0,10),to:date.value,type:'Diesel Consumption',shift:'All',review:'All statuses',includeHistory:false});
+   const seen=new Set();list=[...(snap.reports||[]),...list].filter(x=>{const k=x.id||JSON.stringify(x);if(seen.has(k))return false;seen.add(k);return true;});}catch(e){}
   if(my!==seq||!f.isConnected)return;
-  if(!prev){note.textContent='No earlier diesel entry found. Enter the opening cans and barrels.';return;}
-  const [c,b]=closing(prev);
-  if(!manual||(oc.value===auto[0]&&ob.value===auto[1])){oc.value=String(c);ob.value=String(b);auto=[oc.value,ob.value];manual=false;preview();}
-  note.textContent=(manual?'Previous closing (your opening kept): ':'Opening filled from the previous closing: ')+c+' cans, '+b+' barrels ('+(c*35+b*200)+' L) · '+prev.date.split('-').reverse().join('-')+(prev.fields?.['Used For']?' · '+prev.fields['Used For']:'')+'. Check before saving.';
+  const prev=pick(list);
+  if(!prev){lock(false);note.textContent='No earlier diesel entry found. Enter the opening cans and barrels.';return;}
+  const [c,b]=closing(prev);oc.value=String(c);ob.value=String(b);preview();
+  note.textContent='Opening = latest closing: '+c+' cans, '+b+' barrels ('+(c*35+b*200)+' L) · '+prev.date.split('-').reverse().join('-')+(prev.fields?.['Used For']?' · '+prev.fields['Used For']:'')+'. Locked — if the old entry is wrong, correct that entry.';
  }
  date.addEventListener('change',run);run();
 }
