@@ -38,23 +38,31 @@ function listHtml(){const d=S.data;const q=S.q.trim().toLowerCase();
  const all=(d.jobs||[]).map(j=>Object.assign({},j,{_i:jobInfo(j)}));
  const count=k=>all.filter(j=>k==='all'||j._i.cls===k).length;
  const shown=all.filter(j=>(S.filter==='all'||j._i.cls===S.filter)&&(!q||[j.product,j.customer,j.jc,j.wo,j.item].join(' ').toLowerCase().includes(q)));
- const chip=(k,l)=>`<button type="button" class="js-chip ${S.filter===k?'on':''}" data-jsf="${k}">${l} <b>${count(k)}</b></button>`;
+ const tile=(k,l,ic)=>`<button type="button" class="js-tile t-${k} ${S.filter===k?'on':''}" data-jsf="${k}"><span class="js-ti">${ic}</span><b>${count(k)}</b><small>${l}</small></button>`;
  const at=d.at?new Date(d.at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'';
- return `<div class="js-top"><div><b>${esc(d.name)}</b><small>${d.all?'All customers':'Your customers'} · last ${d.days} days · updated ${esc(at)}</small></div>
- <div class="js-actions"><select id="jsDays">${[7,20,45].map(x=>`<option value="${x}" ${S.days===x?'selected':''}>${x} days</option>`).join('')}</select><button type="button" id="jsRefresh" class="secondary">${S.busy?'Loading…':'Refresh'}</button>${d.admin?'<button type="button" id="jsManage" class="secondary">Marketing access</button>':''}<button type="button" id="jsLogout" class="secondary">Change code</button></div></div>
- <input id="jsSearch" class="js-search" placeholder="Search product, customer, JC or WO…" value="${esc(S.q)}">
- <div class="js-chips">${chip('all','All')}${chip('prog','In progress')}${chip('wait','Not started')}${chip('ready','Ready to dispatch')}${chip('disp','Dispatched')}${chip('hold','On hold')}</div>
+ const ini=String(d.name||'?').trim().split(/\s+/).map(w=>w[0]).join('').slice(0,2).toUpperCase();
+ return `<div class="js-hero"><div class="js-who"><span class="js-av">${esc(ini)}</span><div><b>${esc(d.name)}</b><small>${d.all?'All customers':'Your customers'} · last ${d.days} days · updated ${esc(at)}</small></div></div>
+ <div class="js-tiles">${tile('all','All jobs','▦')}${tile('prog','In progress','⚙')}${tile('wait','Not started','⏳')}${tile('ready','Ready','📦')}${tile('disp','Dispatched','🚚')}${tile('hold','On hold','⛔')}</div></div>
+ <div class="js-bar2"><div class="js-sw"><span>🔍</span><input id="jsSearch" class="js-search" placeholder="Search product, customer, JC or WO…" value="${esc(S.q)}"></div>
+ <div class="js-actions"><select id="jsDays" title="Period">${[7,20,45].map(x=>`<option value="${x}" ${S.days===x?'selected':''}>${x} days</option>`).join('')}</select><button type="button" id="jsRefresh" class="js-btn" title="Refresh">${S.busy?'…':'⟳'}</button>${d.admin?'<button type="button" id="jsManage" class="js-btn wide">👥 Marketing access</button>':''}<button type="button" id="jsLogout" class="js-btn" title="Change code">🔑</button></div></div>
  ${S.err?`<p class="js-err">${esc(S.err)}</p>`:''}
- <div class="js-list">${shown.length?shown.map(cardHtml).join(''):'<div class="js-card muted">No jobs found.</div>'}</div>`;}
+ <div class="js-count">${shown.length} job${shown.length===1?'':'s'}${S.filter!=='all'||q?' shown':''}</div>
+ <div class="js-list">${shown.length?shown.map(cardHtml).join(''):'<div class="js-card js-empty">No jobs found.</div>'}</div>`;}
 
 function cardHtml(j){const i=j._i,open=S.open.has(j.wo);const fmtD=s=>s?String(s).slice(0,10).split('-').reverse().join('-'):'';
+ const okS=s=>s.plan>0?s.prod>=s.plan*0.98:s.prod>0;
+ const track=i.steps.map(s=>`<i class="${okS(s)?'ok':s===i.cur?(s.prod>0?'cur part':'cur'):s.prod>0?'part':''}" title="${esc(cleanStep(s.name))}"></i>`).join('');
+ const now=i.cls==='hold'?`<span class="js-pill hold">⛔ On hold</span><span>${esc(j.hold)}</span>`
+  :i.cur?`<span class="js-pill">${esc(cleanStep(i.cur.name))}</span><span><b>${fmt(i.cur.prod)}</b> / ${fmt(i.cur.plan)}</span>`
+  :i.disp.length?`<span class="js-pill disp">🚚 Dispatched</span><span>${esc(fmtD(i.disp[0][0]))} · ${esc(i.disp[0][1])}</span>`
+  :`<span class="js-pill ready">✓ All processes done</span><span>waiting for dispatch</span>`;
  return `<div class="js-card js-job ${i.cls}" data-jswo="${esc(j.wo)}">
- <div class="js-h"><div class="js-t"><b>${esc(j.product||j.item)}</b><small>${esc(j.customer)}</small></div><span class="js-badge ${i.cls}">${esc(i.status)}</span></div>
- <div class="js-tags"><span>JC <b>${esc(j.jc)}</b></span><span>WO <b>${esc(j.wo)}</b></span><span>Item <b>${esc(j.item)}</b></span><span>Planned <b>${esc(fmtD(j.date))}</b></span></div>
- <div class="js-now">${i.cls==='hold'?`On hold: ${esc(j.hold)}`:i.cur?`Currently at: <b>${esc(cleanStep(i.cur.name))}</b> · ${fmt(i.cur.prod)} / ${fmt(i.cur.plan)}`:i.disp.length?`Dispatched on <b>${esc(fmtD(i.disp[0][0]))}</b> · ${esc(i.disp[0][1])}`:'<b>All processes done</b> · waiting for dispatch'}</div>
- <div class="js-bar"><i style="width:${i.pct}%"></i></div><div class="js-meta"><span>${i.nDone}/${i.steps.length} processes</span><span>${open?'Hide details ▲':'Tap for details ▼'}</span></div>
- ${open?`<div class="js-steps">${i.steps.map(s=>{const ok=s.plan>0?s.prod>=s.plan*0.98:s.prod>0;return `<div class="js-step ${ok?'ok':s.prod>0?'part':''}"><span>${ok?'✓':s.prod>0?'◐':'○'} ${esc(cleanStep(s.name))}</span><span>${fmt(s.prod)} / ${fmt(s.plan)}${s.last?` · ${esc(s.last)}`:''}</span></div>`}).join('')}
- ${i.disp.length?`<div class="js-disp"><b>Dispatch (this item, after planning)</b>${i.disp.map(x=>`<div>${esc(fmtD(x[0]))} · ${esc(x[1])} · ${fmt(x[2])} pcs</div>`).join('')}</div>`:''}</div>`:''}</div>`;}
+ <div class="js-h"><div class="js-t"><b>${esc(j.product||j.item)}</b><small>🏢 ${esc(j.customer)}</small></div><span class="js-badge ${i.cls}">${esc(i.status)}</span></div>
+ <div class="js-tags"><span>JC <b>${esc(j.jc)}</b></span><span>WO <b>${esc(j.wo)}</b></span><span>${esc(j.item)}</span><span>📅 ${esc(fmtD(j.date))}</span></div>
+ <div class="js-now">${now}</div>
+ <div class="js-track">${track}</div><div class="js-meta"><span>${i.nDone}/${i.steps.length} processes · ${i.pct}%</span><span class="js-more">${open?'Hide ▲':'Details ▼'}</span></div>
+ ${open?`<div class="js-steps">${i.steps.map(s=>{const ok=okS(s);return `<div class="js-step ${ok?'ok':s.prod>0?'part':''}"><span class="js-dot">${ok?'✓':s.prod>0?'◐':''}</span><span class="js-sn">${esc(cleanStep(s.name))}${s.last?`<small>${esc(s.last)}</small>`:''}</span><span class="js-sq">${fmt(s.prod)} / ${fmt(s.plan)}</span></div>`}).join('')}
+ ${i.disp.length?`<div class="js-disp"><b>🚚 Dispatch (this item, after planning)</b>${i.disp.map(x=>`<div>${esc(fmtD(x[0]))} · ${esc(x[1])} · <b>${fmt(x[2])}</b> pcs</div>`).join('')}</div>`:''}</div>`:''}</div>`;}
 
 /* ---------- Admin: marketing people + customer ticks ---------- */
 async function loadAdmin(){S.err='';try{S.admin=await rpc('jobstat_admin_list',{p_code:ls.get(CODE_KEY)});}catch(e){S.err=e.message;S.admin=null;}draw();}
@@ -98,23 +106,52 @@ function bind(){const $=s=>root.querySelector(s);
    S.newCode=r.code?{name:e.name.trim().toUpperCase(),code:r.code}:null;S.edit=null;await loadAdmin();}
   catch(x){S.err=x.message;btn.disabled=false;draw();}};}
 
-const CSS=`.js-root{max-width:900px}.js-card{background:#fff;border:1px solid #e2e7ea;border-radius:14px;padding:14px 16px;margin:0 0 12px}
-.js-login form{display:flex;gap:8px;margin-top:10px}.js-login input{flex:1;font-size:20px;letter-spacing:3px}
+const CSS=`.js-root{max-width:960px;--jbg:#fff;--jln:#e4e9ee;--jmu:#64748b;--jtx:#1e293b}
+.js-card{background:var(--jbg);border:1px solid var(--jln);border-radius:16px;padding:14px 16px;margin:0 0 12px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.js-login{text-align:center;padding:26px 18px}.js-login form{display:flex;gap:8px;margin-top:12px}.js-login input{flex:1;font-size:22px;letter-spacing:6px;text-align:center}
+.js-hero{background:linear-gradient(135deg,#1f2d36 0%,#2f4350 60%,#a8551f 160%);color:#fff;border-radius:20px;padding:16px;margin-bottom:12px;box-shadow:0 8px 24px rgba(31,45,54,.18)}
+.js-who{display:flex;gap:12px;align-items:center;margin-bottom:14px}.js-who b{font-size:17px;letter-spacing:.2px}.js-who small{display:block;color:#cbd5dc;font-size:12px;margin-top:2px}
+.js-av{flex:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:#e07b2e;color:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.15)}
+.js-tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.js-tile{all:unset;box-sizing:border-box;cursor:pointer;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:9px 8px;text-align:center;transition:.15s}
+.js-tile:hover{background:rgba(255,255,255,.16)}.js-tile b{display:block;font-size:22px;line-height:1.15;color:#fff}.js-tile small{display:block;font-size:11px;color:#d6dee4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.js-ti{display:block;font-size:15px;line-height:1;margin-bottom:3px;opacity:.9}
+.js-tile.on{background:#fff;border-color:#fff}.js-tile.on b{color:#1f2d36}.js-tile.on small{color:#475569}
+.js-tile.t-prog.on b{color:#c2570c}.js-tile.t-ready.on b{color:#15803d}.js-tile.t-disp.on b{color:#1d5fb8}.js-tile.t-hold.on b{color:#c0392b}
+.js-bar2{display:flex;gap:8px;align-items:center;margin-bottom:8px;padding:2px 0}
+.js-sw{flex:1;display:flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--jln);border-radius:14px;padding:0 12px}
+.js-sw span{opacity:.55}.js-search{flex:1;border:0!important;outline:0;box-shadow:none!important;background:transparent;padding:11px 0;font-size:14px;min-width:0}
+.js-actions{display:flex;gap:6px;align-items:center}.js-actions select{width:auto;border-radius:12px;padding:9px 8px;font-size:13px}
+.js-btn{background:#fff;color:var(--jtx);border:1px solid var(--jln);border-radius:12px;padding:9px 11px;font-size:15px;line-height:1;cursor:pointer;white-space:nowrap}.js-btn.wide{font-size:13px;font-weight:700}
+.js-count{font-size:12px;color:var(--jmu);margin:2px 2px 8px;font-weight:600;text-transform:uppercase;letter-spacing:.6px}
+.js-job{cursor:pointer;position:relative;overflow:hidden;padding-left:20px;transition:box-shadow .15s,transform .15s}
+.js-job:hover{box-shadow:0 6px 18px rgba(15,23,42,.08)}.js-job:before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:#cbd5e1}
+.js-job.prog:before{background:#ea8a2f}.js-job.ready:before{background:#22a06b}.js-job.disp:before{background:#2f74d0}.js-job.hold:before{background:#d64545}
+.js-h{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.js-t b{display:block;font-size:15.5px;color:var(--jtx);line-height:1.3}.js-t small{display:block;color:var(--jmu);margin-top:3px;font-size:13px}
+.js-badge{font-size:10.5px;font-weight:800;letter-spacing:.4px;padding:5px 10px;border-radius:20px;white-space:nowrap;background:#eef2f6;color:#64748b;text-transform:uppercase}
+.js-badge.prog{background:#fff1e3;color:#c2570c}.js-badge.ready{background:#e3f6ec;color:#15803d}.js-badge.disp{background:#e4effc;color:#1d5fb8}.js-badge.hold{background:#fde7e7;color:#c0392b}
+.js-tags{display:flex;gap:6px 12px;flex-wrap:wrap;margin:9px 0 10px;font-size:12px;color:var(--jmu)}.js-tags b{color:var(--jtx)}
+.js-now{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px;color:var(--jtx);margin-bottom:10px}
+.js-pill{background:#fff1e3;color:#c2570c;font-weight:700;border-radius:8px;padding:4px 9px;font-size:13px}.js-pill.ready{background:#e3f6ec;color:#15803d}.js-pill.disp{background:#e4effc;color:#1d5fb8}.js-pill.hold{background:#fde7e7;color:#c0392b}
+.js-job.wait .js-pill{background:#eef2f6;color:#475569}
+.js-track{display:flex;gap:4px}.js-track i{flex:1;height:7px;border-radius:6px;background:#e7ecf1}
+.js-track i.ok{background:#22a06b}.js-track i.part{background:#f3b06b}.js-track i.cur{box-shadow:0 0 0 2px #fff,0 0 0 3.5px #ea8a2f}.js-job.wait .js-track i.cur{box-shadow:0 0 0 2px #fff,0 0 0 3.5px #94a3b8}.js-job.hold .js-track i.cur{box-shadow:0 0 0 2px #fff,0 0 0 3.5px #d64545}
+.js-meta{display:flex;justify-content:space-between;font-size:12px;color:var(--jmu);margin-top:7px}.js-more{color:#a8551f;font-weight:700}
+.js-steps{margin-top:12px;border-top:1px dashed var(--jln);padding-top:6px}
+.js-step{display:flex;align-items:center;gap:10px;font-size:13px;padding:7px 0;color:#94a3b8;border-bottom:1px solid #f1f4f7}.js-step:last-child{border-bottom:0}
+.js-dot{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:800;border:2px solid #d5dde5;color:#fff}
+.js-step.ok .js-dot{background:#22a06b;border-color:#22a06b}.js-step.part .js-dot{background:#fff;border-color:#ea8a2f;color:#ea8a2f}
+.js-sn{flex:1;color:var(--jtx);font-weight:600}.js-step:not(.ok):not(.part) .js-sn{color:#94a3b8;font-weight:500}.js-sn small{display:block;font-weight:400;color:var(--jmu);font-size:11.5px}
+.js-sq{font-variant-numeric:tabular-nums;color:var(--jmu);white-space:nowrap}.js-step.ok .js-sq{color:#15803d}.js-step.part .js-sq{color:#c2570c;font-weight:700}
+.js-disp{margin-top:10px;background:#eef5fe;border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.7}.js-empty{text-align:center;color:var(--jmu);padding:28px}
+.js-err{color:#c0392b;font-weight:600}
 .js-top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.js-top small{display:block;color:#5d6b74;font-size:12px}
-.js-actions{display:flex;gap:6px;flex-wrap:wrap}.js-search{box-sizing:border-box;width:100%;margin:0 0 10px;padding:10px 12px;border-radius:12px}
-.js-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}.js-chip{background:#fff;color:#1f2b33;border:1px solid #d5dde2;border-radius:20px;padding:6px 12px;font-size:13px}.js-chip.on{background:#25333b;color:#fff;border-color:#25333b}
-.js-job{cursor:pointer}.js-h{display:flex;justify-content:space-between;gap:10px}.js-t b{display:block;font-size:15px}.js-t small{color:#5d6b74}
-.js-badge{font-size:11px;font-weight:800;padding:4px 9px;border-radius:20px;white-space:nowrap;height:fit-content;background:#eef2f5;color:#5d6b74;text-transform:uppercase}
-.js-badge.prog{background:#fff3e0;color:#b54708}.js-badge.ready{background:#e7f6ee;color:#138a5b}.js-badge.disp{background:#e5f0fb;color:#0b5cad}.js-badge.hold{background:#fde8e6;color:#c0392b}
-.js-tags{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.js-tags span{font-size:12px;border:1px solid #e2e7ea;border-radius:8px;padding:3px 8px;color:#5d6b74}.js-tags b{color:#1f2b33}
-.js-now{font-size:14px;margin:4px 0 8px}.js-bar{height:6px;background:#eef2f5;border-radius:6px;overflow:hidden}.js-bar i{display:block;height:100%;background:#e8a33d}
-.js-job.disp .js-bar i,.js-job.ready .js-bar i{background:#2fa36b}.js-meta{display:flex;justify-content:space-between;font-size:12px;color:#5d6b74;margin-top:4px}
-.js-steps{margin-top:10px;border-top:1px dashed #e2e7ea;padding-top:8px}.js-step{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:5px 0;color:#8a979f}.js-step.ok{color:#138a5b}.js-step.part{color:#b54708;font-weight:600}
-.js-disp{margin-top:8px;background:#f2f8ff;border-radius:10px;padding:8px 10px;font-size:13px}.js-err{color:#c0392b;font-weight:600}
 .js-person{display:flex;justify-content:space-between;align-items:center;gap:10px}.js-person small{display:block;color:#5d6b74}
 .js-lbl{display:block;font-weight:600;margin-bottom:10px}.js-lbl input{box-sizing:border-box;display:block;width:100%;margin-top:4px}.js-chk{display:flex;gap:8px;align-items:center;padding:6px 0;font-size:14px}
 .js-cust{max-height:50vh;overflow:auto;border:1px solid #e2e7ea;border-radius:10px;padding:4px 10px;margin-bottom:12px}.js-code span{font-size:24px;letter-spacing:4px;color:#b54708}.js-code small{display:block;color:#5d6b74}
-@media(max-width:600px){.js-step{flex-direction:column;gap:0}.js-h{flex-direction:column}.js-badge{align-self:flex-start}}`;
+@media(max-width:700px){.js-tiles{grid-template-columns:repeat(3,1fr)}.js-hero{border-radius:18px;padding:14px}.js-tile b{font-size:20px}
+ .js-bar2{flex-wrap:wrap}.js-sw{flex-basis:100%}.js-actions{width:100%}.js-actions select{flex:1}.js-btn.wide{flex:2}
+ .js-h{gap:8px}.js-badge{font-size:9.5px;padding:4px 8px}}`;
 export function mountJobStatus(el){if(!el)return;root=el;root.classList.add('js-root');
  if(ls.get(CODE_KEY)&&ls.get(OWNER_KEY)!==sessTag()){ls.del(CODE_KEY);ls.del(CACHE_KEY);ls.del(OWNER_KEY);S.data=null;S.admin=null;S.view='';}
  if(!document.getElementById('jsCss')){const s=document.createElement('style');s.id='jsCss';s.textContent=CSS;document.head.appendChild(s);}
