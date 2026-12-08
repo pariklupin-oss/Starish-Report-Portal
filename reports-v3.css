@@ -73,3 +73,15 @@
  #content .excel-report td{padding:8px 10px!important;font-size:12.5px!important}
  #content .excel-report th{padding:9px 10px!important;font-size:10.5px!important}
 }
+
+/* Phone card view (<=768px, table becomes cards): let text wrap, card look */
+@media(max-width:768px){
+ body:not(.mobile-table-view) #content .excel-report td{white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word;
+  border:0!important;padding:6px 4px!important;font-size:14px!important;font-weight:650;background:transparent!important}
+ body:not(.mobile-table-view) #content .excel-report td::before{font-size:11px!important;text-transform:uppercase!important;letter-spacing:.5px!important;color:#64748b!important;font-weight:700!important}
+ body:not(.mobile-table-view) #content .excel-report tbody tr{background:#fff!important;border:1px solid #e4e9ee!important;border-left:4px solid #ea8a2f!important;
+  border-radius:14px!important;box-shadow:0 2px 8px rgba(15,23,42,.05)!important;padding:10px 12px!important}
+ body:not(.mobile-table-view) #content .excel-report tbody tr:nth-child(even){background:#fff!important;border-left-color:#2f74d0!important}
+ body:not(.mobile-table-view) #content .excel-report tfoot tr{background:#fff1e3!important;border:1px solid #f3c79a!important;border-radius:14px!important}
+ body:not(.mobile-table-view) #content .excel-report tfoot td{border-top:0!important}
+}
