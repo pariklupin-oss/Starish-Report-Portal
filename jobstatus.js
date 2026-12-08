@@ -2,7 +2,9 @@
    Each person has their own 6-digit code; SQL returns only the customers assigned to that code.
    Admin code also shows "Marketing access": add a person and tick their customers. */
 const URL_='https://axgyeppfrcmhwrpxztvv.supabase.co/rest/v1/rpc/',KEY_='sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT';
-const CODE_KEY='jobstat.code',CACHE_KEY='jobstat.cache';
+const CODE_KEY='jobstat.code',CACHE_KEY='jobstat.cache',OWNER_KEY='jobstat.owner';
+// Code sirf usi portal login ke liye jisne daala. Dusra user login kare (ya sign out ho) to code hat jaata hai.
+function sessTag(){let t='';try{t=localStorage.getItem('starish-session')||sessionStorage.getItem('starish-session')||'';}catch{}let h=0;for(let i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))|0;return t?String(h>>>0):'';}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=v=>Number(v)||0,fmt=v=>Math.round(num(v)).toLocaleString('en-IN');
 const ls={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}},del(k){try{localStorage.removeItem(k)}catch{}}};
@@ -75,7 +77,7 @@ function draw(){if(!root||!root.isConnected)return;
  root.innerHTML=!code?codeForm():S.admin!==null&&S.view==='admin'?adminHtml():S.data?listHtml():`<div class="js-card">${S.busy?'Loading jobs…':esc(S.err||'Loading…')}</div>`;
  bind();}
 function bind(){const $=s=>root.querySelector(s);
- const f=$('#jsCodeForm');if(f)f.onsubmit=e=>{e.preventDefault();const v=$('#jsCode').value.trim();if(!/^\d{6}$/.test(v)){S.err='Enter the 6-digit code';draw();return;}ls.set(CODE_KEY,v);ls.del(CACHE_KEY);S.data=null;load(true);};
+ const f=$('#jsCodeForm');if(f)f.onsubmit=e=>{e.preventDefault();const v=$('#jsCode').value.trim();if(!/^\d{6}$/.test(v)){S.err='Enter the 6-digit code';draw();return;}ls.set(CODE_KEY,v);ls.set(OWNER_KEY,sessTag());ls.del(CACHE_KEY);S.data=null;load(true);};
  if($('#jsSearch'))$('#jsSearch').oninput=e=>{S.q=e.target.value;const pos=e.target.selectionStart;draw();const s=root.querySelector('#jsSearch');if(s){s.focus();s.setSelectionRange(pos,pos);}};
  root.querySelectorAll('[data-jsf]').forEach(b=>b.onclick=()=>{S.filter=b.dataset.jsf;draw();});
  root.querySelectorAll('.js-job').forEach(c=>c.onclick=()=>{const w=c.dataset.jswo;S.open.has(w)?S.open.delete(w):S.open.add(w);draw();});
@@ -114,5 +116,6 @@ const CSS=`.js-root{max-width:900px}.js-card{background:#fff;border:1px solid #e
 .js-cust{max-height:50vh;overflow:auto;border:1px solid #e2e7ea;border-radius:10px;padding:4px 10px;margin-bottom:12px}.js-code span{font-size:24px;letter-spacing:4px;color:#b54708}.js-code small{display:block;color:#5d6b74}
 @media(max-width:600px){.js-step{flex-direction:column;gap:0}.js-h{flex-direction:column}.js-badge{align-self:flex-start}}`;
 export function mountJobStatus(el){if(!el)return;root=el;root.classList.add('js-root');
+ if(ls.get(CODE_KEY)&&ls.get(OWNER_KEY)!==sessTag()){ls.del(CODE_KEY);ls.del(CACHE_KEY);ls.del(OWNER_KEY);S.data=null;S.admin=null;S.view='';}
  if(!document.getElementById('jsCss')){const s=document.createElement('style');s.id='jsCss';s.textContent=CSS;document.head.appendChild(s);}
  draw();load(false);}
