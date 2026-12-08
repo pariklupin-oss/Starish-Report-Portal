@@ -8,34 +8,49 @@ function loadTess(){if(window.Tesseract)return Promise.resolve(window.Tesseract)
  return tessLoad;}
 
 /* shrink + grey the photo so OCR is quick and clean */
-function prepImage(file){return new Promise((ok,bad)=>{const img=new Image(),url=URL.createObjectURL(file);
- img.onload=()=>{const max=1800,k=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+function prepImage(file,max=1800,th=true){return new Promise((ok,bad)=>{const img=new Image(),url=URL.createObjectURL(file);
+ img.onload=()=>{const k=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
   const x=c.getContext('2d');x.drawImage(img,0,0,c.width,c.height);const d=x.getImageData(0,0,c.width,c.height),p=d.data;
-  for(let i=0;i<p.length;i+=4){const g=0.299*p[i]+0.587*p[i+1]+0.114*p[i+2];const v=g>150?255:g<90?0:g;p[i]=p[i+1]=p[i+2]=v;}
+  for(let i=0;i<p.length;i+=4){const g=0.299*p[i]+0.587*p[i+1]+0.114*p[i+2];const v=!th?g:g>150?255:g<90?0:g;p[i]=p[i+1]=p[i+2]=v;}
   x.putImageData(d,0,0);URL.revokeObjectURL(url);ok(c);};
  img.onerror=()=>{URL.revokeObjectURL(url);bad(new Error('Could not open the photo'));};img.src=url;});}
 
 const num=s=>{const m=String(s||'').replace(/[Oo]/g,'0').replace(/[lI|]/g,'1').replace(/[Ss](?=\d)/g,'5').match(/\d{3,6}/);return m?Number(m[0]):0;};
-const after=(t,re)=>{const m=t.match(re);return m?m[1].trim():'';};
+/* value after the label: text after the first ":" ";" "©" "|" (OCR reads the colon in different ways) */
+const valOf=l=>{const m=String(l||'').match(/^[^:;©|]*?[:;©|]\s*(.*)$/);return (m?m[1]:String(l||'').replace(/^\W*\w+\s+\w+\s*/,'')).trim();};
+const words=v=>String(v||'').toUpperCase().replace(/[^A-Z .&\-]/g,' ').replace(/\s+/g,' ').trim().replace(/\s+[A-Z]$/,'');
 
 export function parseSlip(text){
- const t=String(text||'').replace(/\r/g,'');
- const lines=t.split('\n').map(s=>s.trim()).filter(Boolean);
- const lineWith=re=>lines.find(l=>re.test(l))||'';
+ const lines=String(text||'').replace(/\r/g,'').split('\n').map(x=>x.trim()).filter(Boolean);
+ const find=re=>lines.find(l=>re.test(l))||'';
  const out={};
- out.slip=(after(t,/T[il1]cket\s*[NH][o0]\.?\s*[:;.\-©|]?\s*([0-9OoIl]{3,8})/i).replace(/[Oo]/g,'0').replace(/[Il]/g,'1'));
- let veh=after(t,/Veh[il1]c[l1i]e\s*[NH][o0]\.?\s*[:;.\-©|]?\s*([A-Za-z0-9 \-]{5,16})/i).toUpperCase().replace(/[^A-Z0-9 ]/g,'').trim();
- const vc=veh.replace(/\s+/g,'');if(vc.length>=6){const d=c=>({O:'0',D:'0',Q:'0',I:'1',L:'1',S:'5',Z:'2',B:'8',G:'6'}[c]||c);veh=vc.slice(0,2)+d(vc[2])+d(vc[3])+vc.slice(4);}
- const vm=veh.replace(/\s+/g,'').match(/^([A-Z]{2})(\d{1,2})([A-Z]{0,3})(\d{3,4})/);
- out.vehicle=vm?`${vm[1]}${vm[2]}${vm[3]} ${vm[4]}`:veh;
- out.material=after(t,/Mater[il1]a[l1]\s*[:;.\-©|]?\s*([A-Za-z][A-Za-z .&\-]{1,40})/i).toUpperCase().replace(/\s+/g,' ').trim();
- out.supplier=after(t,/Supp[l1i]{1,2}er\s*[:;.\-©|]?\s*([A-Za-z][A-Za-z .&\-]{1,50})/i).toUpperCase().replace(/\s+/g,' ').trim();
- const gl=lineWith(/Gro[s5]{1,2}\s*W/i),tl=lineWith(/Tare\s*W/i),nl=lineWith(/[NH]et\s*W/i);
- const wv=l=>num((l.split(/W[t+]\s*[:;.©|]?/i)[1]||l).split(/Date/i)[0]);out.gross=wv(gl);
- out.tare=wv(tl);out.net=wv(nl);
- const dm=t.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+ out.slip=(valOf(find(/[il1]cket/i)).replace(/[Oo]/g,'0').replace(/[Il|]/g,'1').match(/\d{3,8}/)||[''])[0];
+ let veh=valOf(find(/eh[il1]c[l1i]e/i)).toUpperCase().replace(/[^A-Z0-9]/g,'');
+ if(veh.length>=6){const d=c=>({O:'0',D:'0',Q:'0',I:'1',L:'1',S:'5',Z:'2',B:'8',G:'6'}[c]||c);veh=veh.slice(0,2)+d(veh[2])+d(veh[3])+veh.slice(4);}
+ const vm=veh.match(/^([A-Z]{2})(\d{1,2})([A-Z]{0,3})(\d{3,4})/);
+ out.vehicle=vm?`${vm[1]}${vm[2]}${vm[3]} ${vm[4]}`:'';
+ out.material=words(valOf(find(/ater[il1]a/i)));
+ out.supplier=words(valOf(find(/[uo]pp[l1i]/i)));
+ const wv=l=>l?num(valOf(l).split(/K[gq9a]|Date/i)[0]):0;
+ out.gross=wv(find(/^\W{0,3}Gr[o0]/i));out.tare=wv(find(/Tare/i));out.net=wv(find(/^\W{0,3}[NHM]et\b/i));
+ const dm=String(text||'').match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
  if(dm){let y=Number(dm[3]);if(y<100)y+=2000;const d=Number(dm[1]),m=Number(dm[2]);if(d>=1&&d<=31&&m>=1&&m<=12)out.date=`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;}
  return out;}
+
+/* combine several OCR passes: most common value per field; weights must satisfy Gross - Tare = Net */
+export function mergeSlips(list){
+ const vote=k=>{const c={};list.forEach(s=>{const v=s[k];if(v)c[v]=(c[v]||0)+1;});const best=Object.entries(c).sort((a,b)=>b[1]-a[1])[0];return best?best[0]:'';};
+ const out={slip:vote('slip'),vehicle:vote('vehicle'),material:vote('material'),supplier:vote('supplier'),date:vote('date')};
+ const G=[...new Set(list.map(s=>s.gross).filter(Boolean))],T=[...new Set(list.map(s=>s.tare).filter(Boolean))],N=[...new Set(list.map(s=>s.net).filter(Boolean))];
+ let ok=null;for(const g of G)for(const t of T)for(const n of N)if(g-t===n&&!ok)ok={g,t,n};
+ if(!ok){/* one weight misread: rebuild it from the other two */
+  for(const t of T)for(const n of N)if(!ok&&G.length===0)ok={g:t+n,t,n,fixed:'gross'};
+  if(!ok){const g=Number(vote('gross')),t=Number(vote('tare')),n=Number(vote('net'));
+   if(g&&t&&n&&g-t!==n){const diff1=(a,b)=>{a=String(a);b=String(b);return a.length===b.length&&[...a].filter((c,i)=>c!==b[i]).length===1;};
+    if(diff1(g,t+n))ok={g:t+n,t,n,fixed:'gross'};else if(diff1(t,g-n))ok={g,t:g-n,n,fixed:'tare'};else if(diff1(n,g-t))ok={g,t,n:g-t,fixed:'net'};else ok={g,t,n,bad:true};}
+   else ok={g,t,n};}}
+ out.gross=ok.g||0;out.tare=ok.t||0;out.net=ok.n||0;out.fixed=ok.fixed||'';out.bad=!!ok.bad;return out;}
+const complete=s=>s.slip&&s.vehicle&&s.supplier&&s.gross&&s.tare&&s.net&&s.gross-s.tare===s.net;
 
 export function attachWoodSlipScan(form,onChange){
  if(!form||form.querySelector('.wood-scan'))return;
@@ -52,9 +67,12 @@ export function attachWoodSlipScan(form,onChange){
  btn.onclick=()=>inp.click();
  inp.onchange=async()=>{const file=inp.files&&inp.files[0];inp.value='';if(!file)return;
   btn.disabled=true;msg.innerHTML='Reading the slip… (first time takes up to a minute)';
-  try{const T=await loadTess();const img=await prepImage(file);
-   const res=await T.recognize(img,'eng',{logger:m=>{if(m.status==='recognizing text')msg.textContent='Reading the slip… '+Math.round((m.progress||0)*100)+'%';}});
-   const s=parseSlip(res.data.text);
+  let worker=null;
+  try{const T=await loadTess();msg.textContent='Reading the slip… (first time takes up to a minute)';worker=await T.createWorker('eng');
+   const passes=[[1800,true],[1800,false],[1200,false],[2400,false]],got=[];let s={};
+   for(let i=0;i<passes.length;i++){msg.textContent='Reading the slip… step '+(i+1)+' of '+passes.length;
+    const img=await prepImage(file,passes[i][0],passes[i][1]);const res=await worker.recognize(img);got.push(parseSlip(res.data.text));
+    s=mergeSlips(got);if(complete(s)&&i>=1)break;}
    const filled=[];
    if(set('Kanta Slip No',s.slip))filled.push('Slip '+s.slip);
    if(set('Vehicle Number',s.vehicle))filled.push(s.vehicle);
@@ -65,9 +83,11 @@ export function attachWoodSlipScan(form,onChange){
    if(s.material){const rm=form.elements.namedItem('Remarks');if(rm&&!/Material:/i.test(rm.value)){rm.value=('Material: '+s.material+(rm.value?' | '+rm.value:'')).slice(0,300);}}
    let warn='';
    if(!s.gross)warn='Gross weight not read — type it.';
-   else if(s.tare&&s.net&&s.gross-s.tare!==s.net)warn=`Check weights: ${s.gross} − ${s.tare} = ${s.gross-s.tare}, but slip shows Net ${s.net}.`;
+   else if(s.bad||(s.tare&&s.net&&s.gross-s.tare!==s.net))warn=`Check weights: ${s.gross} − ${s.tare} = ${s.gross-s.tare}, but slip shows Net ${s.net}.`;
+   else if(s.fixed)warn=`${s.fixed[0].toUpperCase()+s.fixed.slice(1)} weight was unclear — worked out from the other two. Please check it.`;
+   if(!s.vehicle)warn+=(warn?' ':'')+'Vehicle number not read — type it.';
    msg.innerHTML=(filled.length?'Filled: <b>'+filled.join(' · ')+'</b>'+(s.date?' · Date '+s.date.split('-').reverse().join('-'):'')+(s.material?' · '+s.material:''):'Could not read the slip. Try a closer, straight photo in good light.')+(warn?`<div class="ws-warn">${warn}</div>`:'')+'<div><small>Please check every value against the slip, enter Rate, then Save.</small></div>';
    if(onChange)onChange();
   }catch(e){msg.innerHTML=`<span class="ws-warn">${String(e.message||e)}</span>`;}
-  finally{btn.disabled=false;}};
+  finally{btn.disabled=false;if(worker)worker.terminate().catch(()=>{});}};
 }
