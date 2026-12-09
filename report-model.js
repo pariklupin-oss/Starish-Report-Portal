@@ -110,7 +110,7 @@ export function summary(type, entries, changeover = '2026-09-10') {
         add('Breakdown (hours)', fmt(sum('Breakdown Minutes') / 60, 2));
     }
     else if (type === 'Boiler') {
-        add('Water (litres)', fmt(sum('Water Consumption (litres)')));
+        { const w = rows.map(r => { const v = number(r.fields, 'Water Consumption (litres)'); return v !== null ? v : number(r.fields, 'Steam Consumption (kg)'); }); add('Water (litres)', fmt(w.every(v => v !== null) ? w.reduce((x, y) => x + y, 0) : NaN)); }
         add('Fuel (kg)', fmt(sum('Fuel Consumption (kg)')));
         add('Steam (kg)', fmt(sum('Steam Consumption (kg)')));
     }

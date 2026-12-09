@@ -1,4 +1,4 @@
-import {summaryTable} from './boiler-summary.js';
+import {summaryTable} from './boiler-summary.js?v=2';
 import {reportInputs} from './report-inputs.js';
 import {derived,glueDays,hours,fieldNames} from './report-model.js?v=148';
 const numeric=v=>v!==''&&v!==null&&v!==undefined&&Number.isFinite(Number(v))?Number(v):null;

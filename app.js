@@ -1,11 +1,11 @@
 import {createWorkspaceLoader,workspaceGroup,workspaceNeedsReload} from './workspace-load.js?v=130';
-import {METRICS,SHIFT_FIELDS,parseSummarySheet} from './boiler-summary.js';
+import {METRICS,SHIFT_FIELDS,parseSummarySheet} from './boiler-summary.js?v=2';
 import {readTaskWorkbook} from './task-excel.js';
 import {analysisMetrics,monthlyAnalysis,dateAnalysis,metricMethod} from './analysis-model.js';import {recordValues,statsHtml} from './stats-analysis.js';
 import {buildReportTable} from './report-table.js?v=122';
 import {STAGES,STAGE_LABEL,pendingByStage} from './pending-stage.js?v=1';
 import {mountJobStatus} from './jobstatus.js?v=3';
-import {REPORT_NAMES,fieldNames,inputType,MATERIALS,METERS,DEPARTMENTS,derived,summary,glueDays,glueKpis,WOOD_STEAM_PER_KG} from './report-model.js?v=150';
+import {REPORT_NAMES,fieldNames,inputType,MATERIALS,METERS,DEPARTMENTS,derived,summary,glueDays,glueKpis,WOOD_STEAM_PER_KG} from './report-model.js?v=151';
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const yesterdayIST=()=>{const d=new Date(dateIST()+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);return d.toISOString().slice(0,10);};
 const dateIST=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
