@@ -87,14 +87,6 @@ export function glueKpis(days, basis='Boardline') {
  ];
 }
 
-
-// Boiler water = BOILER meter consumption from the Water Meter report (same period).
-export function boilerMeterWater(entries) {
-    const vals = reportInputs('Water Meter', entries).filter(r => String(r.fields['Meter Name'] || '').trim().toUpperCase() === 'BOILER').map(r => Number(derived(r)['Consumption (litres)']));
-    const ok = vals.filter(v => Number.isFinite(v) && v >= 0);
-    return { readings: vals.length, valid: ok.length, litres: ok.reduce((a, b) => a + b, 0) };
-}
-
 export function summary(type, entries, changeover = '2026-09-10') {
     const rows = reportInputs(type,entries);
     const sum = (key) => { const values=rows.map(r=>number(r.fields,key));return values.every(v=>v!==null)?values.reduce((a,b)=>a+b,0):NaN; };
@@ -105,7 +97,6 @@ export function summary(type, entries, changeover = '2026-09-10') {
     else if (type === 'Glue Consumption') return glueKpis(glueDays(entries, changeover), 'Boardline');
     if (type === 'Stage Report')
         return stageMetrics(rows);
-    if (!rows.length && type === 'Boiler') { const w = boilerMeterWater(entries); if (w.valid) { add('Water (litres)', fmt(w.litres)); return out; } }
     if (!rows.length)
         return [{ label: 'Submission', value: 'Report pending' }];
     if (type === 'Boardline Production') {
@@ -119,7 +110,7 @@ export function summary(type, entries, changeover = '2026-09-10') {
         add('Breakdown (hours)', fmt(sum('Breakdown Minutes') / 60, 2));
     }
     else if (type === 'Boiler') {
-        { const w = boilerMeterWater(entries); add('Water (litres)', w.valid ? fmt(w.litres) + (w.valid < w.readings ? '; ' + (w.readings - w.valid) + ' meter readings invalid' : '') : fmt(sum('Water Consumption (litres)'))); }
+        add('Water (litres)', fmt(sum('Water Consumption (litres)')));
         add('Fuel (kg)', fmt(sum('Fuel Consumption (kg)')));
         add('Steam (kg)', fmt(sum('Steam Consumption (kg)')));
     }
