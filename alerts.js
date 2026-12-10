@@ -63,6 +63,32 @@ export function reportAlertPanel(type,entries){if(!ALERT_TYPES.includes(type))re
  return `<section class="card al-panel ${w?'al-'+w+'-panel':''}"><div class="al-head"><h2>Consumption alerts</h2><small>Orange = ${A.orange}%+ above standard · Red = ${A.red}%+ above standard</small>${btn}</div>
  <div class="al-grid">${l.map(a=>`<div class="al-item al-${a.lvl}"><span>${esc(a.label)}</span><b>${esc(vtxt(a))}</b><small>Standard ${esc(fmt(a.std,a.unit==='kg/ton'?2:0))}${a.note?' ('+esc(a.note)+')':''} · ${a.pct>=0?'+':''}${fmt(a.pct,1)}%${a.days&&a.unit.endsWith('/day')?' · avg of '+a.days+' day'+(a.days>1?'s':''):''}</small></div>`).join('')||'<p class="muted">No data in this period.</p>'}</div></section>`;}
 
+// Colour the Water Meter area table (one row per date): each area cell vs that day's standard.
+export function waterCellLevel(area,date,value,entries){const key='WM_'+area;if(!Number.isFinite(value))return null;let std=Number(A.limits[key]?.std),note='';
+ const day=(entries||[]).filter(r=>r.date===date&&r.active!==false&&!r.portalDeleted);
+ const perCC=Number(A.limits.WM_PRINTING_CC?.std),perB=Number(A.limits.WM_GLUE_BATCH?.std);
+ if(area==='PRINTING'&&perCC>0){const cc=day.filter(r=>r.type==='Printing Production').reduce((t,r)=>t+(Number.isFinite(n(r.fields?.['Colour Changes']))?n(r.fields['Colour Changes']):0),0);if(cc>0){std=cc*perCC;note=fmt(cc)+' colour change'+(cc===1?'':'s')+' x '+fmt(perCC)+' L';}}
+ if(area==='GLUE'&&perB>0&&A.summary){try{const ms=A.summary('Glue Consumption',day,A.changeover());const b=lead(ms.find(m=>m.label==='Batches')?.value);if(b>0){std=b*perB;note=fmt(b,2)+' batch'+(b===1?'':'es')+' x '+fmt(perB)+' L';}}catch{}}
+ if(!(std>0))return null;const pct=(value-std)/std*100;return {lvl:pct>=A.red?'red':pct>=A.orange?'orange':'ok',pct,std,note};}
+export function decorateWaterTable(root,entries){if(!root)return;
+ root.querySelectorAll('table').forEach(t=>{const hs=[...t.querySelectorAll('thead th')].map(h=>h.textContent.trim().toUpperCase());const di=hs.indexOf('DATE');if(di<0)return;
+  const cols=hs.map((h,i)=>AREAS.includes(h)?[i,h]:null).filter(Boolean);if(!cols.length)return;
+  t.querySelectorAll('tbody tr').forEach(tr=>{const td=tr.children;let d=(td[di]?.textContent||'').trim();const m=d.match(/^(\d{2})-(\d{2})-(\d{4})$/);if(m)d=m[3]+'-'+m[2]+'-'+m[1];if(!/^\d{4}-\d{2}-\d{2}$/.test(d))return;
+   for(const [i,area] of cols){const c=td[i];if(!c)continue;c.classList.remove('al-cell-orange','al-cell-red');const v=lead(c.textContent);const r=waterCellLevel(area,d,v,entries);
+    if(r&&r.lvl!=='ok'){c.classList.add('al-cell-'+r.lvl);c.title='Standard '+fmt(r.std)+(r.note?' ('+r.note+')':'')+' · +'+fmt(r.pct,1)+'%';}}});});}
+
+// Glue and Boiler tables: one row per date, compared with the fixed standards.
+const lvlOf=(v,std)=>{if(!Number.isFinite(v)||!(std>0))return null;const pct=(v-std)/std*100;return {lvl:pct>=A.red?'red':pct>=A.orange?'orange':'ok',pct,std,note:''};};
+const paint=(c,r)=>{c.classList.remove('al-cell-orange','al-cell-red');if(r&&r.lvl!=='ok'){c.classList.add('al-cell-'+r.lvl);c.title='Standard '+fmt(r.std,r.std<100?2:0)+(r.note?' ('+r.note+')':'')+' \u00b7 +'+fmt(r.pct,1)+'%';}};
+const rowDate=s=>{let d=String(s||'').trim();const m=d.match(/^(\d{2})-(\d{2})-(\d{4})$/);if(m)d=m[3]+'-'+m[2]+'-'+m[1];return /^\d{4}-\d{2}-\d{2}$/.test(d)?d:'';};
+export function decorateReportTables(root,type,entries){if(!root)return;
+ if(type==='Water Meter')return decorateWaterTable(root,entries);
+ root.querySelectorAll('table').forEach(t=>{const hs=[...t.querySelectorAll('thead th')].map(h=>h.textContent.trim().toUpperCase());const di=hs.indexOf('DATE');if(di<0)return;
+  if(type==='Glue Consumption'){const cols=[[hs.indexOf('STARCH (KG)'),'GLUE_STARCH'],[hs.indexOf('GLUE (KG/TON)'),'GLUE_KGTON']].filter(x=>x[0]>=0);if(!cols.length)return;
+   t.querySelectorAll('tbody tr').forEach(tr=>{if(!rowDate(tr.children[di]?.textContent))return;for(const [i,key] of cols){const c=tr.children[i];if(c)paint(c,lvlOf(lead(c.textContent),Number(A.limits[key]?.std)));}});}
+  else if(type==='Boiler'){const pi=hs.indexOf('PARAMETER'),ai=hs.indexOf('ACTUAL');if(pi<0||ai<0)return;const map={'TOTAL WATER CONSUMPTION':'B_WATER','TOTAL FUEL CONSUMPTION':'B_FUEL','TOTAL STEAM CONSUMPTION':'B_STEAM'};
+   t.querySelectorAll('tbody tr').forEach(tr=>{if(!rowDate(tr.children[di]?.textContent))return;const key=map[(tr.children[pi]?.textContent||'').trim().toUpperCase()];const c=tr.children[ai];if(key&&c)paint(c,lvlOf(lead(c.textContent),Number(A.limits[key]?.std)));});}});}
+
 // Admin editor for standard values.
 export function openLimitsEditor(){const old=document.getElementById('alDlg');if(old)old.remove();
  const dlg=document.createElement('div');dlg.id='alDlg';dlg.className='al-dlg';
@@ -84,6 +110,7 @@ export function openLimitsEditor(){const old=document.getElementById('alDlg');if
 
 export const ALERT_CSS=`.home-rcard.al-card-orange{box-shadow:0 0 0 2px #f08c00 inset}.home-rcard.al-card-red{box-shadow:0 0 0 2px #d32f2f inset}
 .home-metric.al-orange span,.home-metric.al-orange strong{color:#c25e00!important;font-weight:800}.home-metric.al-red span,.home-metric.al-red strong{color:#c62828!important;font-weight:800}
+td.al-cell-orange{background:#fff3e0!important;color:#c25e00!important;font-weight:800!important;box-shadow:inset 0 0 0 1px #f08c00}td.al-cell-red{background:#fdecea!important;color:#c62828!important;font-weight:800!important;box-shadow:inset 0 0 0 1px #d32f2f}
 .al-panel{margin-bottom:14px}.al-panel.al-red-panel{border:2px solid #d32f2f}.al-panel.al-orange-panel{border:2px solid #f08c00}
 .al-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}.al-head h2{margin:0;font-size:18px}.al-head small{color:#5d6b74;flex:1}
 .al-btn{border:1px solid #d5dde5;background:#fff;color:#1f2d3a;border-radius:10px;padding:7px 12px;font-weight:600;cursor:pointer}
