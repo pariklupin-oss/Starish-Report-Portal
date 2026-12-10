@@ -9,16 +9,16 @@ const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().sli
 const ck=c=>String(c||'').replace(/\s+/g,' ').trim().replace(/\s*\([^()]*\)\s*$/,'').replace(/\s*[-–—]?\s*Unit\b.*$/i,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 async function rpc(fn,body){const r=await fetch(URL_+fn,{method:'POST',headers:{apikey:KEY_,Authorization:'Bearer '+KEY_,'Content-Type':'application/json'},body:JSON.stringify(body)});const t=await r.text();let j=null;try{j=t?JSON.parse(t):null}catch{}if(!r.ok)throw Error((j&&(j.message||j.hint))||('Server error '+r.status));return j;}
 
-const P={root:null,code:'',back:null,data:null,busy:false,err:'',from:'',to:'',filter:'all',q:'',tab:'plan'};
+const P={root:null,code:'',back:null,data:null,busy:false,err:'',from:'',to:'',filter:'alert',q:'',tab:'plan'};
 
 // Allocate FG stock across job cards of the same item+customer on the same plan date (first WO gets stock first).
 function rows(){const d=P.data;if(!d)return [];
  const jobs=(d.jobs||[]).slice().sort((a,b)=>a.date===b.date?String(a.wo).localeCompare(String(b.wo)):a.date<b.date?-1:1);
  const left={};
- return jobs.map(j=>{const key=j.code+'|'+ck(j.customer)+'|'+j.date;if(!(key in left))left[key]=Math.max(0,num(j.fg_before));
-  const plan=num(j.plan),use=Math.min(plan,left[key]);left[key]-=use;const need=Math.max(0,plan-use);
+ return jobs.map(j=>{const key=j.code+'|'+ck(j.customer)+'|'+j.date;if(!(key in left))left[key]={q:Math.max(0,num(j.fg_before)),wo:''};const L=left[key];
+  const plan=num(j.plan),use=Math.min(plan,L.q);L.q-=use;if(use>0&&!L.wo)L.wo=j.wo;const need=Math.max(0,plan-use);const given=use===0&&num(j.fg_before)>0?L.wo:'';
   const st=plan<=0?'ok':use<=0?'ok':need===0?'stop':'less';
-  return Object.assign({},j,{plan,use,need,st});}).reverse();}
+  return Object.assign({},j,{plan,use,need,st,given});}).reverse();}
 
 function summary(rs){const stop=rs.filter(r=>r.st==='stop'),less=rs.filter(r=>r.st==='less');
  return {stop:stop.length,less:less.length,use:rs.reduce((a,r)=>a+r.use,0),plan:rs.reduce((a,r)=>a+r.plan,0),jobs:rs.length};}
@@ -39,7 +39,7 @@ function html(){const d=P.data;
  if(P.tab==='plan'){
   body=`<div class="pf-chips">${chip('all','All',rs.length)}${chip('alert','Alert',s.stop+s.less)}${chip('stop','Production nahi chahiye',s.stop)}${chip('less','Kam banao',s.less)}${chip('ok','OK',rs.length-s.stop-s.less)}</div>
   <div class="pf-wrap"><table class="pf-t"><thead><tr><th>Plan date</th><th>WO / JC</th><th>Customer</th><th>Item</th><th class="n">Plan qty</th><th class="n">FG stock (plan se pehle)</th><th class="n">Actual need</th><th>Status</th><th class="n">FG abhi</th><th>FG last inward</th></tr></thead><tbody>
-  ${shown.map(r=>`<tr class="r-${r.st}"><td>${esc(dmy(r.date))}</td><td><b>${esc(r.wo)}</b><small>JC ${esc(r.jc)}${r.started?' · started':''}</small></td><td>${esc(r.customer)}</td><td><b>${esc(r.code)}</b><small>${esc(r.model)}</small></td><td class="n">${fmt(r.plan)}</td><td class="n">${r.use?`<b>${fmt(r.fg_before)}</b>`:fmt(r.fg_before)}</td><td class="n need">${fmt(r.need)}</td><td class="st">${r.st==='stop'?'<b class="red">❌ Production nahi chahiye — FG se bhejo</b>':r.st==='less'?`<b class="red">⚠ Sirf ${fmt(r.need)} banao</b>`:'<span class="green">✓ OK</span>'}</td><td class="n">${fmt(r.fg_now)}</td><td>${esc(dmy(r.last_in))}</td></tr>`).join('')||'<tr><td colspan="10" class="pf-empty">Koi job card nahi mila.</td></tr>'}
+  ${shown.map(r=>`<tr class="r-${r.st}"><td>${esc(dmy(r.date))}</td><td><b>${esc(r.wo)}</b><small>JC ${esc(r.jc)}${r.started?' · started':''}</small></td><td>${esc(r.customer)}</td><td><b>${esc(r.code)}</b><small>${esc(r.model)}</small></td><td class="n">${fmt(r.plan)}</td><td class="n">${r.use?`<b>${fmt(r.fg_before)}</b>`:r.given?`${fmt(r.fg_before)}<small>WO ${esc(r.given)} ko diya</small>`:fmt(r.fg_before)}</td><td class="n need">${fmt(r.need)}</td><td class="st">${r.st==='stop'?'<b class="red">❌ Production nahi chahiye — FG se bhejo</b>':r.st==='less'?`<b class="red">⚠ Sirf ${fmt(r.need)} banao</b>`:'<span class="green">✓ OK</span>'}</td><td class="n">${fmt(r.fg_now)}</td><td>${esc(dmy(r.last_in))}</td></tr>`).join('')||'<tr><td colspan="10" class="pf-empty">Koi job card nahi mila.</td></tr>'}
   </tbody></table></div>
   <p class="pf-note">FG stock = us item (same customer) ka FG store stock, plan date se pehle tak. Usi job ka bana maal isme nahi gina jata. Ek din me same item ke 2 job card hon to stock pehle job card ko diya jata hai. Stock kisi doosre order ke liye rakha ho sakta hai — production rokne se pehle FG incharge se confirm karein.</p>`;
  }else{
