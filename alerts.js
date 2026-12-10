@@ -51,26 +51,26 @@ export function cardAlertLines(type,entries,max=2){const l=alertsFor(type,entrie
 // Full panel for the report page.
 export function reportAlertPanel(type,entries){if(!ALERT_TYPES.includes(type))return '';const l=alertsFor(type,entries),defs=LIMIT_DEFS.filter(d=>d[1]===type),set=defs.filter(d=>Number(A.limits[d[0]]?.std)>0).length;
  const btn=A.isAdmin()?'<button type="button" class="al-btn" data-al-edit>⚙ Standard limits</button>':'';
- if(!set)return `<section class="card al-panel"><div class="al-head"><h2>Consumption alerts</h2>${btn}</div><p class="muted">${A.isAdmin()?'Abhi koi standard set nahi hai. "Standard limits" me value daaliye.':'Standard limits abhi set nahi hui hain.'}</p></section>`;
+ if(!set)return `<section class="card al-panel"><div class="al-head"><h2>Consumption alerts</h2>${btn}</div><p class="muted">${A.isAdmin()?'No standard is set yet. Enter values in "Standard limits".':'Standard limits have not been set yet.'}</p></section>`;
  const w=worst(l);
- return `<section class="card al-panel ${w?'al-'+w+'-panel':''}"><div class="al-head"><h2>Consumption alerts</h2><small>Orange = standard se ${A.orange}%+ zyada · Red = ${A.red}%+ zyada</small>${btn}</div>
- <div class="al-grid">${l.map(a=>`<div class="al-item al-${a.lvl}"><span>${esc(a.label)}</span><b>${esc(vtxt(a))}</b><small>Standard ${esc(fmt(a.std,a.unit==='kg/ton'?2:0))} · ${a.pct>=0?'+':''}${fmt(a.pct,1)}%${a.days&&a.unit.endsWith('/day')?' · avg of '+a.days+' day'+(a.days>1?'s':''):''}</small></div>`).join('')||'<p class="muted">Is period me data nahi hai.</p>'}</div></section>`;}
+ return `<section class="card al-panel ${w?'al-'+w+'-panel':''}"><div class="al-head"><h2>Consumption alerts</h2><small>Orange = ${A.orange}%+ above standard · Red = ${A.red}%+ above standard</small>${btn}</div>
+ <div class="al-grid">${l.map(a=>`<div class="al-item al-${a.lvl}"><span>${esc(a.label)}</span><b>${esc(vtxt(a))}</b><small>Standard ${esc(fmt(a.std,a.unit==='kg/ton'?2:0))} · ${a.pct>=0?'+':''}${fmt(a.pct,1)}%${a.days&&a.unit.endsWith('/day')?' · avg of '+a.days+' day'+(a.days>1?'s':''):''}</small></div>`).join('')||'<p class="muted">No data in this period.</p>'}</div></section>`;}
 
 // Admin editor for standard values.
 export function openLimitsEditor(){const old=document.getElementById('alDlg');if(old)old.remove();
  const dlg=document.createElement('div');dlg.id='alDlg';dlg.className='al-dlg';
  const group=t=>`<h3>${esc(t)}</h3>`+LIMIT_DEFS.filter(d=>d[1]===t).map(([key,,label,unit])=>{const L=A.limits[key];return `<label class="al-row"><span>${esc(label)}<small>${L?.by?'Last: '+esc(L.by)+' · '+esc(new Date(L.at).toLocaleDateString('en-IN')):''}</small></span><input type="number" min="0" step="any" data-key="${key}" data-label="${esc(label)}" data-unit="${esc(unit)}" value="${L?.std??''}" placeholder="not set"><em>${esc(unit)}</em></label>`;}).join('');
  dlg.innerHTML=`<div class="al-box"><div class="al-head"><h2>Standard limits</h2><button type="button" class="al-btn" data-al-close>Close</button></div>
- <p class="muted">Har cheez ka normal (standard) value daaliye. Actual value standard se <b>${A.orange}%+</b> zyada = <b class="o">orange</b>, <b>${A.red}%+</b> zyada = <b class="r">red</b>. Khali chhodne par us cheez ka alert band rahega.</p>
+ <p class="muted">Enter the normal (standard) value for each item. Actual <b>${A.orange}%+</b> above standard = <b class="o">orange</b>, <b>${A.red}%+</b> above = <b class="r">red</b>. Leave a box empty to switch that alert off.</p>
  ${ALERT_TYPES.map(group).join('')}
  ${lsGet(CODE)?'':'<label class="al-row"><span>Admin Job Status code</span><input id="alCode" inputmode="numeric" maxlength="6" placeholder="6-digit code"></label>'}
  <div class="al-foot"><span id="alMsg"></span><button type="button" class="al-save" data-al-save>Save</button></div></div>`;
  document.body.appendChild(dlg);
  dlg.querySelector('[data-al-close]').onclick=()=>dlg.remove();dlg.onclick=e=>{if(e.target===dlg)dlg.remove();};
  dlg.querySelector('[data-al-save]').onclick=async e=>{const b=e.target,msg=dlg.querySelector('#alMsg');const code=lsGet(CODE)||dlg.querySelector('#alCode')?.value.trim();
-  if(!/^\d{6}$/.test(code||'')){msg.textContent='Admin code daaliye';return;}
+  if(!/^\d{6}$/.test(code||'')){msg.textContent='Enter the admin code';return;}
   const rows=[...dlg.querySelectorAll('input[data-key]')].map(i=>({key:i.dataset.key,label:i.dataset.label,unit:i.dataset.unit,std:i.value.trim()}));
-  if(rows.some(r=>r.std!==''&&!(Number(r.std)>0))){msg.textContent='Value 0 se zyada honi chahiye';return;}
+  if(rows.some(r=>r.std!==''&&!(Number(r.std)>0))){msg.textContent='Value must be greater than 0';return;}
   b.disabled=true;msg.textContent='Saving…';
   try{const r=await rpc('alert_limits_save',{p_code:code,p_rows:rows});msg.textContent='Saved ('+r.changed+' changed)';await loadLimits();setTimeout(()=>dlg.remove(),700);}
   catch(err){msg.textContent=err.message;}finally{b.disabled=false;}};}

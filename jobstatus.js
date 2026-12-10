@@ -82,7 +82,7 @@ function editHtml(){const e=S.edit,a=S.admin,q=S.custQ.trim().toLowerCase();cons
 
 function draw(){if(!root||!root.isConnected)return;
  const code=ls.get(CODE_KEY);
- if(code&&S.view==='planfg'){root.innerHTML='<div id="pfRoot"></div>';import('./planfg.js?v=3').then(m=>m.mountPlanFg(root.querySelector('#pfRoot'),code,()=>{S.view='';draw();})).catch(e=>{root.innerHTML='<div class="js-card js-err">'+esc(e.message)+'</div>';});return;}
+ if(code&&S.view==='planfg'){root.innerHTML='<div id="pfRoot"></div>';import('./planfg.js?v=4').then(m=>m.mountPlanFg(root.querySelector('#pfRoot'),code,()=>{S.view='';draw();})).catch(e=>{root.innerHTML='<div class="js-card js-err">'+esc(e.message)+'</div>';});return;}
  root.innerHTML=!code?codeForm():S.admin!==null&&S.view==='admin'?adminHtml():S.data?listHtml():`<div class="js-card">${S.busy?'Loading jobs…':esc(S.err||'Loading…')}</div>`;
  bind();}
 function bind(){const $=s=>root.querySelector(s);
