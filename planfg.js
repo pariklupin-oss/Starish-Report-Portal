@@ -34,7 +34,7 @@ function html(){const d=P.data;
  const alertBox=(s.stop||s.less||o90)?`<div class="pf-alert"><b>⚠ ALERT:</b> <b>${s.stop}</b> job card${s.stop===1?'':'s'} fully covered by FG stock — stop production · <b>${s.less}</b> job card${s.less===1?'':'s'} to reduce · <b>${fmt(s.use)}</b> boxes can be supplied from FG${o90?` · <b>${o90}</b> item${o90===1?'':'s'} older than 90 days`:''}</div>`:'<div class="pf-okbox">✓ No job card in this period overlaps with FG stock.</div>';
  const lagBox=lag>1?`<div class="pf-warn">Last FG app entry is dated ${esc(dmy(d.fg_last))} (${lag} days ago). FG stock is correct only when FG inward/dispatch entries are made on time.</div>`:'';
  const tabs=`<div class="pf-tabs"><button type="button" data-pft="plan" class="${P.tab==='plan'?'on':''}">Planning check <b>${rs.length}</b></button><button type="button" data-pft="old" class="${P.tab==='old'?'on':''}">Old FG stock <b class="${o60?'red':''}">${old.length}</b></button></div>`;
- const bar=`<div class="pf-bar"><label>From<input type="date" id="pfFrom" value="${esc(P.from)}"></label><label>To<input type="date" id="pfTo" value="${esc(P.to)}"></label><button type="button" id="pfLoad" class="pf-btn">${P.busy?'…':'⟳ Load'}</button><button type="button" id="pfXls" class="pf-btn">⬇ Excel</button><input id="pfQ" class="pf-q" placeholder="Search WO, item, customer…" value="${esc(P.q)}"></div>`;
+ const bar=`<div class="pf-bar"><label>From<input type="date" id="pfFrom" value="${esc(P.from)}"></label><label>To<input type="date" id="pfTo" value="${esc(P.to)}"></label><button type="button" id="pfLoad" class="pf-btn">${P.busy?'…':'⟳ Load'}</button><button type="button" id="pfXls" class="pf-btn">⬇ Excel</button><button type="button" id="pfPdf" class="pf-btn">⬇ PDF</button><input id="pfQ" class="pf-q" placeholder="Search WO, item, customer…" value="${esc(P.q)}"></div>`;
  let body='';
  if(P.tab==='plan'){
   body=`<div class="pf-chips">${chip('all','All',rs.length)}${chip('alert','Alert',s.stop+s.less)}${chip('stop','No production needed',s.stop)}${chip('less','Reduce qty',s.less)}${chip('ok','OK',rs.length-s.stop-s.less)}</div>
@@ -57,6 +57,31 @@ function xls(){const d=P.data;if(!d)return;let t;
  const blob=new Blob(['﻿<html><head><meta charset="utf-8"></head><body><table border="1">'+t+'</table></body></html>'],{type:'application/vnd.ms-excel'});
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(P.tab==='plan'?'Plan_vs_FG_':'Old_FG_Stock_')+P.from+'_to_'+P.to+'.xls';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
 
+// PDF download (landscape A4). jsPDF + autoTable are loaded from cdnjs only when PDF is clicked.
+const loadJs=src=>new Promise((res,rej)=>{if(document.querySelector('script[src="'+src+'"]'))return res();const s=document.createElement('script');s.src=src;s.onload=()=>res();s.onerror=()=>rej(Error('PDF library could not load. Check internet and try again.'));document.head.appendChild(s);});
+async function pdf(btn){const d=P.data;if(!d)return;if(btn){btn.disabled=true;btn.textContent='…';}
+ try{if(!(window.jspdf&&window.jspdf.jsPDF))await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  if(!(window.jspdf.jsPDF.API&&window.jspdf.jsPDF.API.autoTable))await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+  const doc=new window.jspdf.jsPDF({orientation:'landscape',unit:'pt',format:'a4'}),W=doc.internal.pageSize.getWidth();
+  const plan=P.tab==='plan',title=plan?'Plan vs FG Stock':'Old FG Stock';
+  doc.setFillColor(31,78,120);doc.rect(28,24,W-56,30,'F');doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(14);doc.text('STARISH AUTOPAC - '+title,38,44);
+  doc.setTextColor(40,40,40);doc.setFont('helvetica','normal');doc.setFontSize(9);doc.text('Plan dates: '+dmy(P.from)+' to '+dmy(P.to)+'   |   Generated: '+new Date().toLocaleString('en-IN')+'   |   FG last entry: '+dmy(d.fg_last),28,68);
+  let head,body,flag;
+  if(plan){const rs=rows(),s=summary(rs);doc.setTextColor(192,0,0);doc.setFont('helvetica','bold');doc.setFontSize(10);
+   doc.text('ALERT: '+s.stop+' job card(s) fully covered by FG stock - stop production  |  '+s.less+' job card(s) to reduce  |  '+fmt(s.use)+' boxes can be supplied from FG',28,84);
+   head=[['Plan date','WO','JC','Customer','Item code','Item','Plan qty','FG stock (before plan)','Actual need','Status','FG now','FG last inward']];
+   body=rs.map(r=>[dmy(r.date),r.wo,r.jc,r.customer,r.code,r.model,fmt(r.plan),fmt(r.fg_before)+(r.given?' (allocated to WO '+r.given+')':''),fmt(r.need),r.st==='stop'?'No production needed - supply from FG':r.st==='less'?'Make only '+fmt(r.need):'OK',fmt(r.fg_now),dmy(r.last_in)]);
+   flag=rs.map(r=>r.st);}
+  else{const old=d.old||[];head=[['Item code','Item','Customer','FG stock','Oldest stock since','Age (days)','Last planning','Alert']];
+   body=old.map(o=>{const dd=num(o.days);return [o.code,o.name,o.customer,fmt(o.stock),(o.opening?'before ':'')+dmy(o.oldest)+(o.opening?' (opening)':''),dd+(o.opening?'+':''),o.lastplan?dmy(o.lastplan):'-',dd>=90?'ALERT 90+ days':dd>=60?'60+ days':''];});
+   flag=old.map(o=>num(o.days)>=90?'stop':num(o.days)>=60?'less':'ok');}
+  doc.autoTable({head,body,startY:94,margin:{left:28,right:28},styles:{font:'helvetica',fontSize:7.5,cellPadding:3,overflow:'linebreak',valign:'top'},headStyles:{fillColor:[38,50,56],textColor:255,fontStyle:'bold'},
+   columnStyles:plan?{5:{cellWidth:150},3:{cellWidth:95},6:{halign:'right'},7:{halign:'right'},8:{halign:'right',fontStyle:'bold'},10:{halign:'right'}}:{1:{cellWidth:180},3:{halign:'right'},5:{halign:'right'}},
+   didParseCell:c=>{if(c.section!=='body')return;const f=flag[c.row.index];if(f==='stop'){c.cell.styles.fillColor=[253,226,226];c.cell.styles.textColor=[163,22,28];c.cell.styles.fontStyle='bold';}else if(f==='less'){c.cell.styles.fillColor=[255,243,243];c.cell.styles.textColor=[192,0,0];c.cell.styles.fontStyle='bold';}},
+   didDrawPage:()=>{doc.setFontSize(8);doc.setTextColor(120);doc.setFont('helvetica','normal');doc.text('Page '+doc.internal.getNumberOfPages(),W-70,doc.internal.pageSize.getHeight()-14);}});
+  doc.save((plan?'Plan_vs_FG_':'Old_FG_Stock_')+P.from+'_to_'+P.to+'.pdf');}
+ catch(e){alert(e.message);}finally{if(btn){btn.disabled=false;btn.textContent='⬇ PDF';}}}
+
 async function load(){if(P.busy)return;P.busy=true;P.err='';draw();
  try{P.data=await rpc('planfg_data',{p_code:P.code,p_from:P.from,p_to:P.to});P.from=P.data.from;P.to=P.data.to;}
  catch(e){P.err=e.message;}finally{P.busy=false;draw();}}
@@ -65,6 +90,7 @@ function draw(){const r=P.root;if(!r||!r.isConnected)return;r.innerHTML=html();c
  if($('#pfBack'))$('#pfBack').onclick=()=>P.back&&P.back();
  if($('#pfLoad'))$('#pfLoad').onclick=()=>{P.from=$('#pfFrom').value;P.to=$('#pfTo').value;load();};
  if($('#pfXls'))$('#pfXls').onclick=xls;
+ if($('#pfPdf'))$('#pfPdf').onclick=e=>pdf(e.currentTarget);
  if($('#pfQ'))$('#pfQ').oninput=e=>{P.q=e.target.value;const pos=e.target.selectionStart;draw();const s=r.querySelector('#pfQ');if(s){s.focus();s.setSelectionRange(pos,pos);}};
  r.querySelectorAll('[data-pff]').forEach(b=>b.onclick=()=>{P.filter=b.dataset.pff;draw();});
  r.querySelectorAll('[data-pft]').forEach(b=>b.onclick=()=>{P.tab=b.dataset.pft;draw();});}
