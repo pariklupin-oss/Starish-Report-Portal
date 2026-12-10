@@ -14,6 +14,7 @@ const AREAS=['MAIN','PRINTING','BOARDLINE','GLUE','CANTEEN','LABOUR','BOILER'];
 export const LIMIT_DEFS=[
  ['B_WATER','Boiler','Boiler water','litres/day'],['B_FUEL','Boiler','Boiler fuel (wood)','kg/day'],['B_STEAM','Boiler','Boiler steam','kg/day'],
  ...AREAS.map(a=>['WM_'+a,'Water Meter',a+' area water','litres/day']),
+ ['WM_PRINTING_CC','Water Meter','PRINTING water per colour change','litres/change'],['WM_GLUE_BATCH','Water Meter','GLUE water per glue batch','litres/batch'],
  ['GLUE_KGTON','Glue Consumption','Glue consumption','kg/ton'],['GLUE_STARCH','Glue Consumption','Starch issued','kg/day']];
 
 const A={limits:{},orange:10,red:25,loaded:false,onChange:null,summary:null,isAdmin:()=>false,changeover:()=>undefined};
@@ -32,7 +33,13 @@ function actuals(type,entries){const out={};
    if(Number.isFinite(w)){d.w+=w;d.wn++;}if(Number.isFinite(fu)){d.f+=fu;d.fn++;}if(Number.isFinite(st)){d.s+=st;d.sn++;}}
   const avg=(k,c)=>{const v=Object.values(days).filter(d=>d[c]>0);return v.length?{v:v.reduce((a,d)=>a+d[k],0)/v.length,days:v.length}:null;};
   out.B_WATER=avg('w','wn');out.B_FUEL=avg('f','fn');out.B_STEAM=avg('s','sn');}
- else if(type==='Water Meter'&&A.summary){for(const m of A.summary('Water Meter',entries)){const mm=String(m.label).match(/^(\w+) average \(litres\/day\)$/);if(!mm)continue;const v=lead(m.value),dm=String(m.value).match(/\((\d+) valid/);if(Number.isFinite(v))out['WM_'+mm[1]]={v,days:dm?Number(dm[1]):null};}}
+ else if(type==='Water Meter'&&A.summary){for(const m of A.summary('Water Meter',entries)){const mm=String(m.label).match(/^(\w+) average \(litres\/day\)$/);if(!mm)continue;const v=lead(m.value),dm=String(m.value).match(/\((\d+) valid/);if(Number.isFinite(v))out['WM_'+mm[1]]={v,days:dm?Number(dm[1]):null};}
+  // Usage-based standard: PRINTING = colour changes x litres per change; GLUE = glue batches x litres per batch.
+  const perCC=Number(A.limits.WM_PRINTING_CC?.std),perB=Number(A.limits.WM_GLUE_BATCH?.std);
+  if(out.WM_PRINTING&&perCC>0){const pr=entries.filter(r=>r.type==='Printing Production'&&r.active!==false&&!r.portalDeleted);const cc=pr.reduce((t,r)=>t+(Number.isFinite(n(r.fields?.['Colour Changes']))?n(r.fields['Colour Changes']):0),0),dd=new Set(pr.map(r=>r.date)).size;
+   if(cc>0&&dd>0){out.WM_PRINTING.exp=cc*perCC/dd;out.WM_PRINTING.note=fmt(cc)+' colour change'+(cc===1?'':'s')+' x '+fmt(perCC)+' L'+(dd>1?' / '+dd+' days':'');}}
+  if(out.WM_GLUE&&perB>0){try{const ms=A.summary('Glue Consumption',entries,A.changeover());const b=lead(ms.find(m=>m.label==='Batches')?.value),td=lead(String(ms.find(m=>m.label==='Matched days')?.value||'').split('/')[1]);
+   if(b>0&&td>0){out.WM_GLUE.exp=b*perB/td;out.WM_GLUE.note=fmt(b,2)+' batch'+(b===1?'':'es')+' x '+fmt(perB)+' L'+(td>1?' / '+td+' days':'');}}catch{}}}
  else if(type==='Glue Consumption'&&A.summary){const ms=A.summary('Glue Consumption',entries,A.changeover());const g=ms.find(m=>m.label==='Glue consumption'),s=ms.find(m=>m.label==='Starch issued'),md=ms.find(m=>m.label==='Matched days');
   const kt=lead(g?.value);if(Number.isFinite(kt))out.GLUE_KGTON={v:kt,days:null};
   const total=lead(String(md?.value||'').split('/')[1]),st=lead(s?.value);if(Number.isFinite(st)&&total>0)out.GLUE_STARCH={v:st/total,days:total};}
@@ -40,8 +47,8 @@ function actuals(type,entries){const out={};
 
 // List of alerts for one report type: [{key,label,unit,v,std,pct,lvl:'red'|'orange'|'ok'}]
 export function alertsFor(type,entries){if(!ALERT_TYPES.includes(type))return [];let act;try{act=actuals(type,entries||[]);}catch{return [];}
- return LIMIT_DEFS.filter(d=>d[1]===type).map(([key,,label,unit])=>{const a=act[key],std=Number(A.limits[key]?.std);if(!a||!(std>0))return null;
-  const pct=(a.v-std)/std*100,lvl=pct>=A.red?'red':pct>=A.orange?'orange':'ok';return {key,label,unit,v:a.v,days:a.days,std,pct,lvl};}).filter(Boolean)
+ return LIMIT_DEFS.filter(d=>d[1]===type).map(([key,,label,unit])=>{const a=act[key];if(!a)return null;const std=a.exp>0?a.exp:Number(A.limits[key]?.std);if(!(std>0))return null;
+  const pct=(a.v-std)/std*100,lvl=pct>=A.red?'red':pct>=A.orange?'orange':'ok';return {key,label,unit,v:a.v,days:a.days,std,pct,lvl,note:a.exp>0?a.note:''};}).filter(Boolean)
   .sort((x,y)=>y.pct-x.pct);}
 export const worst=list=>list.some(a=>a.lvl==='red')?'red':list.some(a=>a.lvl==='orange')?'orange':'';
 const vtxt=a=>fmt(a.v,a.unit==='kg/ton'?2:0)+' '+a.unit;
@@ -54,14 +61,14 @@ export function reportAlertPanel(type,entries){if(!ALERT_TYPES.includes(type))re
  if(!set)return `<section class="card al-panel"><div class="al-head"><h2>Consumption alerts</h2>${btn}</div><p class="muted">${A.isAdmin()?'No standard is set yet. Enter values in "Standard limits".':'Standard limits have not been set yet.'}</p></section>`;
  const w=worst(l);
  return `<section class="card al-panel ${w?'al-'+w+'-panel':''}"><div class="al-head"><h2>Consumption alerts</h2><small>Orange = ${A.orange}%+ above standard · Red = ${A.red}%+ above standard</small>${btn}</div>
- <div class="al-grid">${l.map(a=>`<div class="al-item al-${a.lvl}"><span>${esc(a.label)}</span><b>${esc(vtxt(a))}</b><small>Standard ${esc(fmt(a.std,a.unit==='kg/ton'?2:0))} · ${a.pct>=0?'+':''}${fmt(a.pct,1)}%${a.days&&a.unit.endsWith('/day')?' · avg of '+a.days+' day'+(a.days>1?'s':''):''}</small></div>`).join('')||'<p class="muted">No data in this period.</p>'}</div></section>`;}
+ <div class="al-grid">${l.map(a=>`<div class="al-item al-${a.lvl}"><span>${esc(a.label)}</span><b>${esc(vtxt(a))}</b><small>Standard ${esc(fmt(a.std,a.unit==='kg/ton'?2:0))}${a.note?' ('+esc(a.note)+')':''} · ${a.pct>=0?'+':''}${fmt(a.pct,1)}%${a.days&&a.unit.endsWith('/day')?' · avg of '+a.days+' day'+(a.days>1?'s':''):''}</small></div>`).join('')||'<p class="muted">No data in this period.</p>'}</div></section>`;}
 
 // Admin editor for standard values.
 export function openLimitsEditor(){const old=document.getElementById('alDlg');if(old)old.remove();
  const dlg=document.createElement('div');dlg.id='alDlg';dlg.className='al-dlg';
  const group=t=>`<h3>${esc(t)}</h3>`+LIMIT_DEFS.filter(d=>d[1]===t).map(([key,,label,unit])=>{const L=A.limits[key];return `<label class="al-row"><span>${esc(label)}<small>${L?.by?'Last: '+esc(L.by)+' · '+esc(new Date(L.at).toLocaleDateString('en-IN')):''}</small></span><input type="number" min="0" step="any" data-key="${key}" data-label="${esc(label)}" data-unit="${esc(unit)}" value="${L?.std??''}" placeholder="not set"><em>${esc(unit)}</em></label>`;}).join('');
  dlg.innerHTML=`<div class="al-box"><div class="al-head"><h2>Standard limits</h2><button type="button" class="al-btn" data-al-close>Close</button></div>
- <p class="muted">Enter the normal (standard) value for each item. Actual <b>${A.orange}%+</b> above standard = <b class="o">orange</b>, <b>${A.red}%+</b> above = <b class="r">red</b>. Leave a box empty to switch that alert off.</p>
+ <p class="muted">Enter the normal (standard) value for each item. Actual <b>${A.orange}%+</b> above standard = <b class="o">orange</b>, <b>${A.red}%+</b> above = <b class="r">red</b>. Leave a box empty to switch that alert off. If "water per colour change" / "water per glue batch" is set, PRINTING and GLUE water are checked against that day's colour changes / glue batches instead of the fixed value.</p>
  ${ALERT_TYPES.map(group).join('')}
  ${lsGet(CODE)?'':'<label class="al-row"><span>Admin Job Status code</span><input id="alCode" inputmode="numeric" maxlength="6" placeholder="6-digit code"></label>'}
  <div class="al-foot"><span id="alMsg"></span><button type="button" class="al-save" data-al-save>Save</button></div></div>`;
@@ -79,7 +86,7 @@ export const ALERT_CSS=`.home-rcard.al-card-orange{box-shadow:0 0 0 2px #f08c00 
 .home-metric.al-orange span,.home-metric.al-orange strong{color:#c25e00!important;font-weight:800}.home-metric.al-red span,.home-metric.al-red strong{color:#c62828!important;font-weight:800}
 .al-panel{margin-bottom:14px}.al-panel.al-red-panel{border:2px solid #d32f2f}.al-panel.al-orange-panel{border:2px solid #f08c00}
 .al-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}.al-head h2{margin:0;font-size:18px}.al-head small{color:#5d6b74;flex:1}
-.al-btn{border:1px solid #d5dde5;background:#fff;border-radius:10px;padding:7px 12px;font-weight:600;cursor:pointer}
+.al-btn{border:1px solid #d5dde5;background:#fff;color:#1f2d3a;border-radius:10px;padding:7px 12px;font-weight:600;cursor:pointer}
 .al-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:12px}
 .al-item{border-radius:12px;padding:10px 12px;background:#eef8f1;border:1px solid #b7e1c6}.al-item span{display:block;font-size:12.5px;color:#43515a}.al-item b{display:block;font-size:19px;margin:2px 0}.al-item small{color:#5d6b74}
 .al-item.al-orange{background:#fff3e0;border-color:#f08c00}.al-item.al-orange b,.al-item.al-orange small{color:#c25e00;font-weight:800}
