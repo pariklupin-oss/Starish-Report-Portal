@@ -14,7 +14,7 @@ const AREAS=['MAIN','PRINTING','BOARDLINE','GLUE','CANTEEN','LABOUR','BOILER'];
 export const LIMIT_DEFS=[
  ['B_WATER','Boiler','Boiler water','litres/day'],['B_FUEL','Boiler','Boiler fuel (wood)','kg/day'],['B_STEAM','Boiler','Boiler steam','kg/day'],
  ...AREAS.map(a=>['WM_'+a,'Water Meter',a+' area water','litres/day']),
- ['WM_PRINTING_CC','Water Meter','PRINTING water per colour change','litres/change'],['WM_GLUE_BATCH','Water Meter','GLUE water per glue batch','litres/batch'],
+ ['WM_PRINTING_CC','Water Meter','PRINTING water per colour change','litres/change'],['WM_MAIN_TOL','Water Meter','MAIN vs sub-meters difference allowed (±)','litres'],['WM_GLUE_BATCH','Water Meter','GLUE water per glue batch','litres/batch'],
  ['GLUE_KGTON','Glue Consumption','Glue consumption','kg/ton'],['GLUE_STARCH','Glue Consumption','Starch issued','kg/day']];
 
 const A={limits:{},orange:10,red:25,loaded:false,onChange:null,summary:null,isAdmin:()=>false,changeover:()=>undefined};
@@ -75,7 +75,13 @@ export function decorateWaterTable(root,entries){if(!root)return;
   const cols=hs.map((h,i)=>AREAS.includes(h)?[i,h]:null).filter(Boolean);if(!cols.length)return;
   t.querySelectorAll('tbody tr').forEach(tr=>{const td=tr.children;let d=(td[di]?.textContent||'').trim();const m=d.match(/^(\d{2})-(\d{2})-(\d{4})$/);if(m)d=m[3]+'-'+m[2]+'-'+m[1];if(!/^\d{4}-\d{2}-\d{2}$/.test(d))return;
    for(const [i,area] of cols){const c=td[i];if(!c)continue;c.classList.remove('al-cell-orange','al-cell-red');const v=lead(c.textContent);const r=waterCellLevel(area,d,v,entries);
-    if(r&&r.lvl!=='ok'){c.classList.add('al-cell-'+r.lvl);c.title='Standard '+fmt(r.std)+(r.note?' ('+r.note+')':'')+' · +'+fmt(r.pct,1)+'%';}}});});}
+    if(r&&r.lvl!=='ok'){c.classList.add('al-cell-'+r.lvl);c.title='Standard '+fmt(r.std)+(r.note?' ('+r.note+')':'')+' · +'+fmt(r.pct,1)+'%';}}
+   const vals={};for(const [i,area] of cols)vals[area]=lead(td[i]?.textContent);const bal=mainBalance(vals),mi=cols.find(x=>x[1]==='MAIN');
+   if(bal&&mi&&td[mi[0]]){const c=td[mi[0]];c.classList.remove('al-cell-orange');c.classList.add('al-cell-red');c.title=bal.text;}});});}
+// MAIN meter should equal GLUE meter (glue + boardline + printing areas) + BOILER + LABOUR + CANTEEN, within the allowed difference.
+function mainBalance(v){const tol=Number(A.limits.WM_MAIN_TOL?.std);if(!(tol>0))return null;const need=['MAIN','GLUE','BOARDLINE','PRINTING','BOILER','LABOUR','CANTEEN'];if(!need.every(k=>Number.isFinite(v[k])))return null;
+ const glue=v.GLUE+v.BOARDLINE+v.PRINTING,sum=glue+v.BOILER+v.LABOUR+v.CANTEEN,diff=v.MAIN-sum;if(Math.abs(diff)<=tol)return null;
+ return {diff,sum,text:'MAIN '+fmt(v.MAIN)+' vs GLUE meter '+fmt(glue)+' + BOILER '+fmt(v.BOILER)+' + LABOUR '+fmt(v.LABOUR)+' + CANTEEN '+fmt(v.CANTEEN)+' = '+fmt(sum)+' · difference '+(diff>0?'+':'')+fmt(diff)+' L (allowed ±'+fmt(tol)+')'};}
 
 // Glue and Boiler tables: one row per date, compared with the fixed standards.
 const lvlOf=(v,std)=>{if(!Number.isFinite(v)||!(std>0))return null;const pct=(v-std)/std*100;return {lvl:pct>=A.red?'red':pct>=A.orange?'orange':'ok',pct,std,note:''};};
@@ -92,6 +98,7 @@ export function decorateReportTables(root,type,entries){if(!root)return;
 // For PDF export: (rowValues, columnName) -> 'red' | 'orange' | null
 export function pdfCellLevel(type,entries){if(!ALERT_TYPES.includes(type))return null;const map={'TOTAL WATER CONSUMPTION':'B_WATER','TOTAL FUEL CONSUMPTION':'B_FUEL','TOTAL STEAM CONSUMPTION':'B_STEAM'};
  return (row,col)=>{try{const C=String(col||'').trim().toUpperCase();const d=rowDate(row.Date??row.DATE??row.date);if(!d)return null;let r=null;
+  if(type==='Water Meter'&&C==='MAIN'){const v={};for(const k of Object.keys(row)){const K=String(k).trim().toUpperCase();if(AREAS.includes(K))v[K]=lead(row[k]);}if(mainBalance(v))return 'red';}
   if(type==='Water Meter'&&AREAS.includes(C))r=waterCellLevel(C,d,lead(row[col]),entries);
   else if(type==='Glue Consumption'){const key=C==='STARCH (KG)'?'GLUE_STARCH':C==='GLUE (KG/TON)'?'GLUE_KGTON':'';if(key)r=lvlOf(lead(row[col]),Number(A.limits[key]?.std));}
   else if(type==='Boiler'&&C==='ACTUAL'){const key=map[String(row.Parameter??'').trim().toUpperCase()];if(key)r=lvlOf(lead(row[col]),Number(A.limits[key]?.std));}
