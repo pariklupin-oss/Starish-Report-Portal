@@ -1,4 +1,4 @@
-import {createTablePdf} from './table-pdf.js';
+import {createTablePdf} from './table-pdf.js?v=2';
 import { derived, glueDays, summary } from './report-model.js';
 export async function createReportPdf(data, regularBytes, boldBytes) {
     if(data.table)return createTablePdf(data,regularBytes,boldBytes);

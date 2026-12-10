@@ -89,10 +89,18 @@ export function decorateReportTables(root,type,entries){if(!root)return;
   else if(type==='Boiler'){const pi=hs.indexOf('PARAMETER'),ai=hs.indexOf('ACTUAL');if(pi<0||ai<0)return;const map={'TOTAL WATER CONSUMPTION':'B_WATER','TOTAL FUEL CONSUMPTION':'B_FUEL','TOTAL STEAM CONSUMPTION':'B_STEAM'};
    t.querySelectorAll('tbody tr').forEach(tr=>{if(!rowDate(tr.children[di]?.textContent))return;const key=map[(tr.children[pi]?.textContent||'').trim().toUpperCase()];const c=tr.children[ai];if(key&&c)paint(c,lvlOf(lead(c.textContent),Number(A.limits[key]?.std)));});}});}
 
+// For PDF export: (rowValues, columnName) -> 'red' | 'orange' | null
+export function pdfCellLevel(type,entries){if(!ALERT_TYPES.includes(type))return null;const map={'TOTAL WATER CONSUMPTION':'B_WATER','TOTAL FUEL CONSUMPTION':'B_FUEL','TOTAL STEAM CONSUMPTION':'B_STEAM'};
+ return (row,col)=>{try{const C=String(col||'').trim().toUpperCase();const d=rowDate(row.Date??row.DATE??row.date);if(!d)return null;let r=null;
+  if(type==='Water Meter'&&AREAS.includes(C))r=waterCellLevel(C,d,lead(row[col]),entries);
+  else if(type==='Glue Consumption'){const key=C==='STARCH (KG)'?'GLUE_STARCH':C==='GLUE (KG/TON)'?'GLUE_KGTON':'';if(key)r=lvlOf(lead(row[col]),Number(A.limits[key]?.std));}
+  else if(type==='Boiler'&&C==='ACTUAL'){const key=map[String(row.Parameter??'').trim().toUpperCase()];if(key)r=lvlOf(lead(row[col]),Number(A.limits[key]?.std));}
+  return r&&r.lvl!=='ok'?r.lvl:null;}catch{return null;}};}
+
 // Admin editor for standard values.
-export function openLimitsEditor(){const old=document.getElementById('alDlg');if(old)old.remove();
+export async function openLimitsEditor(){const old=document.getElementById('alDlg');if(old)old.remove();try{await loadLimits();}catch{}
  const dlg=document.createElement('div');dlg.id='alDlg';dlg.className='al-dlg';
- const group=t=>`<h3>${esc(t)}</h3>`+LIMIT_DEFS.filter(d=>d[1]===t).map(([key,,label,unit])=>{const L=A.limits[key];return `<label class="al-row"><span>${esc(label)}<small>${L?.by?'Last: '+esc(L.by)+' · '+esc(new Date(L.at).toLocaleDateString('en-IN')):''}</small></span><input type="number" min="0" step="any" data-key="${key}" data-label="${esc(label)}" data-unit="${esc(unit)}" value="${L?.std??''}" placeholder="not set"><em>${esc(unit)}</em></label>`;}).join('');
+ const group=t=>`<h3>${esc(t)}</h3>`+LIMIT_DEFS.filter(d=>d[1]===t).map(([key,,label,unit])=>{const L=A.limits[key];return `<label class="al-row"><span>${esc(label)}<small>${L?.by?'Last: '+esc(L.by)+' · '+esc(new Date(L.at).toLocaleDateString('en-IN')):''}</small></span><input type="number" min="0" step="any" data-orig="${L?.std??''}" data-key="${key}" data-label="${esc(label)}" data-unit="${esc(unit)}" value="${L?.std??''}" placeholder="not set"><em>${esc(unit)}</em></label>`;}).join('');
  dlg.innerHTML=`<div class="al-box"><div class="al-head"><h2>Standard limits</h2><button type="button" class="al-btn" data-al-close>Close</button></div>
  <p class="muted">Enter the normal (standard) value for each item. Actual <b>${A.orange}%+</b> above standard = <b class="o">orange</b>, <b>${A.red}%+</b> above = <b class="r">red</b>. Leave a box empty to switch that alert off. If "water per colour change" / "water per glue batch" is set, PRINTING and GLUE water are checked against that day's colour changes / glue batches instead of the fixed value.</p>
  ${ALERT_TYPES.map(group).join('')}
@@ -102,7 +110,8 @@ export function openLimitsEditor(){const old=document.getElementById('alDlg');if
  dlg.querySelector('[data-al-close]').onclick=()=>dlg.remove();dlg.onclick=e=>{if(e.target===dlg)dlg.remove();};
  dlg.querySelector('[data-al-save]').onclick=async e=>{const b=e.target,msg=dlg.querySelector('#alMsg');const code=lsGet(CODE)||dlg.querySelector('#alCode')?.value.trim();
   if(!/^\d{6}$/.test(code||'')){msg.textContent='Enter the admin code';return;}
-  const rows=[...dlg.querySelectorAll('input[data-key]')].map(i=>({key:i.dataset.key,label:i.dataset.label,unit:i.dataset.unit,std:i.value.trim()}));
+  const rows=[...dlg.querySelectorAll('input[data-key]')].filter(i=>i.value.trim()!==String(i.dataset.orig??'')).map(i=>({key:i.dataset.key,label:i.dataset.label,unit:i.dataset.unit,std:i.value.trim()}));
+  if(!rows.length){msg.textContent='Nothing changed';return;}
   if(rows.some(r=>r.std!==''&&!(Number(r.std)>0))){msg.textContent='Value must be greater than 0';return;}
   b.disabled=true;msg.textContent='Saving…';
   try{const r=await rpc('alert_limits_save',{p_code:code,p_rows:rows});msg.textContent='Saved ('+r.changed+' changed)';await loadLimits();setTimeout(()=>dlg.remove(),700);}
