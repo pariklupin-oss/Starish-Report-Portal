@@ -39,7 +39,7 @@ function html(){const d=P.data;
  if(P.tab==='plan'){
   body=`<div class="pf-chips">${chip('all','All',rs.length)}${chip('alert','Alert',s.stop+s.less)}${chip('stop','Production nahi chahiye',s.stop)}${chip('less','Kam banao',s.less)}${chip('ok','OK',rs.length-s.stop-s.less)}</div>
   <div class="pf-wrap"><table class="pf-t"><thead><tr><th>Plan date</th><th>WO / JC</th><th>Customer</th><th>Item</th><th class="n">Plan qty</th><th class="n">FG stock (plan se pehle)</th><th class="n">Actual need</th><th>Status</th><th class="n">FG abhi</th><th>FG last inward</th></tr></thead><tbody>
-  ${shown.map(r=>`<tr class="r-${r.st}"><td>${esc(dmy(r.date))}</td><td><b>${esc(r.wo)}</b><small>JC ${esc(r.jc)}${r.started?' · started':''}</small></td><td>${esc(r.customer)}</td><td><b>${esc(r.code)}</b><small>${esc(r.model)}</small></td><td class="n">${fmt(r.plan)}</td><td class="n">${r.use?`<b>${fmt(r.fg_before)}</b>`:r.given?`${fmt(r.fg_before)}<small>WO ${esc(r.given)} ko diya</small>`:fmt(r.fg_before)}</td><td class="n need">${fmt(r.need)}</td><td class="st">${r.st==='stop'?'<b class="red">❌ Production nahi chahiye — FG se bhejo</b>':r.st==='less'?`<b class="red">⚠ Sirf ${fmt(r.need)} banao</b>`:'<span class="green">✓ OK</span>'}</td><td class="n">${fmt(r.fg_now)}</td><td>${esc(dmy(r.last_in))}</td></tr>`).join('')||'<tr><td colspan="10" class="pf-empty">Koi job card nahi mila.</td></tr>'}
+  ${shown.map(r=>`<tr class="r-${r.st}"><td>${esc(dmy(r.date))}</td><td><b>${esc(r.wo)}</b><small>JC ${esc(r.jc)}${r.started?' · started':''}</small></td><td>${esc(r.customer)}</td><td><b>${esc(r.code)}</b><small>${esc(r.model)}</small></td><td class="n">${fmt(r.plan)}</td><td class="n">${r.use?`<b>${fmt(r.fg_before)}</b>`:r.given?`${fmt(r.fg_before)}<small>WO ${esc(r.given)} ko diya</small>`:fmt(r.fg_before)}</td><td class="n need">${fmt(r.need)}</td><td class="st">${r.st==='stop'?'<b class="red">❌ Production nahi chahiye — FG se bhejo</b>':r.st==='less'?`<b class="red">⚠ Sirf ${fmt(r.need)} banao</b>`:'<span class="green">✓ OK</span>'}</td><td class="n">${fmt(r.fg_now)}</td><td>${esc(dmy(r.last_in))}</td></tr>`).join('')||`<tr><td colspan="10" class="pf-empty">${rs.length?'Is filter me koi job card nahi hai. "All" dabaiye.':'In dates ki planning abhi system (SQL) me nahi aayi hai. ERP planning ko Control Center se SQL me import kariye, phir "Load" dabaiye.'}</td></tr>`}
   </tbody></table></div>
   <p class="pf-note">FG stock = us item (same customer) ka FG store stock, plan date se pehle tak. Usi job ka bana maal isme nahi gina jata. Ek din me same item ke 2 job card hon to stock pehle job card ko diya jata hai. Stock kisi doosre order ke liye rakha ho sakta hai — production rokne se pehle FG incharge se confirm karein.</p>`;
  }else{
@@ -90,6 +90,9 @@ const CSS=`.pf-root{--pr:#c0262d;max-width:1400px}
 .pf-t td.need{font-weight:800}.pf-t tr.r-stop td.need,.pf-t tr.r-less td.need{color:var(--pr)}
 .pf-t .red{color:var(--pr);font-weight:800}.pf-t .green{color:#15803d;font-weight:600}.pf-empty{text-align:center;color:#6b7780;padding:20px}
 .pf-note{color:#5d6b74;font-size:12.5px;margin:10px 2px}
+/* portal buttons default to white text: force readable colours */
+.pf-root .pf-btn,.pf-root .pf-chip,.pf-root .pf-tabs button{color:#1f2d3a;background:#fff}
+.pf-root .pf-chip.on{color:#fff;background:#1f2d3a}.pf-root .pf-tabs button.on{color:#fff;background:#1f4e78}
 @media(max-width:700px){.pf-top h2{font-size:17px}.pf-alert{font-size:14px}.pf-bar label{flex:1}.pf-q{flex-basis:100%}}`;
 
 export function mountPlanFg(el,code,back){if(!el)return;const same=P.code===code;if(!same)P.data=null;P.root=el;P.code=code;P.back=back;el.classList.add('pf-root');
