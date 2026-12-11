@@ -44,7 +44,7 @@ function listHtml(){const d=S.data;const q=S.q.trim().toLowerCase();
  return `<div class="js-hero"><div class="js-who"><span class="js-av">${esc(ini)}</span><div><b>${esc(d.name)}</b><small>${d.all?'All customers':'Your customers'} · last ${d.days} days · updated ${esc(at)}</small></div></div>
  <div class="js-tiles">${tile('all','All jobs','▦')}${tile('prog','In progress','⚙')}${tile('wait','Not started','⏳')}${tile('ready','Ready','📦')}${tile('disp','Dispatched','🚚')}${tile('hold','On hold','⛔')}</div></div>
  <div class="js-bar2"><div class="js-sw"><span>🔍</span><input id="jsSearch" class="js-search" placeholder="Search product, customer, JC or WO…" value="${esc(S.q)}"></div>
- <div class="js-actions"><select id="jsDays" title="Period">${[7,20,45].map(x=>`<option value="${x}" ${S.days===x?'selected':''}>${x} days</option>`).join('')}</select><button type="button" id="jsRefresh" class="js-btn" title="Refresh">${S.busy?'…':'⟳'}</button>${d.planfg?'<button type="button" id="jsPlanFg" class="js-btn wide">📦 Plan vs FG</button>':''}${d.admin?'<button type="button" id="jsManage" class="js-btn wide">👥 Marketing access</button>':''}<button type="button" id="jsLogout" class="js-btn" title="Change code">🔑</button></div></div>
+ <div class="js-actions"><select id="jsDays" title="Period">${[7,20,45].map(x=>`<option value="${x}" ${S.days===x?'selected':''}>${x} days</option>`).join('')}</select><button type="button" id="jsRefresh" class="js-btn" title="Refresh">${S.busy?'…':'⟳'}</button>${d.planfg?'<button type="button" id="jsPlanFg" class="js-btn wide">📦 Plan vs FG</button><button type="button" id="jsAltPaper" class="js-btn wide">🔁 Alternate Paper</button>':''}${d.admin?'<button type="button" id="jsManage" class="js-btn wide">👥 Marketing access</button>':''}<button type="button" id="jsLogout" class="js-btn" title="Change code">🔑</button></div></div>
  ${S.err?`<p class="js-err">${esc(S.err)}</p>`:''}
  <div class="js-count">${shown.length} job${shown.length===1?'':'s'}${S.filter!=='all'||q?' shown':''}</div>
  <div class="js-list">${shown.length?shown.map(cardHtml).join(''):'<div class="js-card js-empty">No jobs found.</div>'}</div>`;}
@@ -82,6 +82,7 @@ function editHtml(){const e=S.edit,a=S.admin,q=S.custQ.trim().toLowerCase();cons
 
 function draw(){if(!root||!root.isConnected)return;
  const code=ls.get(CODE_KEY);
+ if(code&&S.view==='altpaper'){root.innerHTML='<div id="apRoot"></div>';import('./altpaper.js?v=1').then(m=>m.mountAltPaper(root.querySelector('#apRoot'),code,()=>{S.view='';draw();})).catch(e=>{root.innerHTML='<div class="js-card js-err">'+esc(e.message)+'</div>';});return;}
  if(code&&S.view==='planfg'){root.innerHTML='<div id="pfRoot"></div>';import('./planfg.js?v=5').then(m=>m.mountPlanFg(root.querySelector('#pfRoot'),code,()=>{S.view='';draw();})).catch(e=>{root.innerHTML='<div class="js-card js-err">'+esc(e.message)+'</div>';});return;}
  root.innerHTML=!code?codeForm():S.admin!==null&&S.view==='admin'?adminHtml():S.data?listHtml():`<div class="js-card">${S.busy?'Loading jobs…':esc(S.err||'Loading…')}</div>`;
  bind();}
@@ -95,6 +96,7 @@ function bind(){const $=s=>root.querySelector(s);
  if($('#jsLogout'))$('#jsLogout').onclick=()=>{if(!confirm('Remove the saved code from this device?'))return;ls.del(CODE_KEY);ls.del(CACHE_KEY);S.data=null;S.admin=null;S.view='';draw();};
  if($('#jsManage'))$('#jsManage').onclick=()=>{S.view='admin';S.admin=S.admin||null;S.newCode=null;if(!S.admin){S.admin={people:[],customers:[]};draw();}loadAdmin();};
  if($('#jsPlanFg'))$('#jsPlanFg').onclick=()=>{S.view='planfg';draw();};
+ if($('#jsAltPaper'))$('#jsAltPaper').onclick=()=>{S.view='altpaper';draw();};
  if($('#jsBack'))$('#jsBack').onclick=()=>{S.view='';S.newCode=null;draw();};
  if($('#jsAdd'))$('#jsAdd').onclick=()=>{S.edit={id:null,name:'',active:true,sel:new Set()};S.custQ='';S.newCode=null;draw();};
  root.querySelectorAll('[data-jsedit]').forEach(b=>b.onclick=()=>{const p=S.admin.people.find(x=>String(x.id)===b.dataset.jsedit);S.edit={id:p.id,name:p.name,active:p.active,sel:new Set(p.customers)};S.custQ='';S.newCode=null;draw();});

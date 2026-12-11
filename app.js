@@ -4,7 +4,7 @@ import {readTaskWorkbook} from './task-excel.js';
 import {analysisMetrics,monthlyAnalysis,dateAnalysis,metricMethod} from './analysis-model.js';import {recordValues,statsHtml} from './stats-analysis.js';
 import {buildReportTable} from './report-table.js?v=122';
 import {STAGES,STAGE_LABEL,pendingByStage} from './pending-stage.js?v=1';
-import {mountJobStatus} from './jobstatus.js?v=8';
+import {mountJobStatus} from './jobstatus.js?v=9';
 import {initAlerts,alertsFor,worst,cardAlertLines,reportAlertPanel,openLimitsEditor,ALERT_CSS,decorateReportTables,pdfCellLevel} from './alerts.js?v=6';
 import {REPORT_NAMES,fieldNames,inputType,MATERIALS,METERS,DEPARTMENTS,derived,summary,glueDays,glueKpis,WOOD_STEAM_PER_KG} from './report-model.js?v=151';
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
