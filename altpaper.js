@@ -17,7 +17,7 @@ const catTag=c=>c==='DIFFERENT'?'<b class="ap-red">Different paper</b>':c==='ALL
 const match=(o,q)=>!q||JSON.stringify(o).toLowerCase().includes(q);
 
 function html(){const d=S.data;
- const head=`<div class="ap-top"><button type="button" id="apBack" class="ap-btn">← Job Status</button><h2>Alternate Paper</h2></div>`;
+ const head=`<div class="ap-top">${S.back?'<button type="button" id="apBack" class="ap-btn">← Job Status</button>':''}<h2>Alternate Paper</h2></div>`;
  if(!d)return head+`<div class="ap-card">${S.busy?'Loading…':esc(S.err||'Loading…')}</div>`;
  const sm=d.summary||{},q=S.q.trim().toLowerCase();
  const short=(d.short||[]).filter(r=>match(r,q)),used=(d.used||[]).filter(r=>(S.cat==='all'||r.cat===S.cat)&&match(r,q)),guide=(d.guide||[]).filter(r=>match(r,q));
@@ -78,7 +78,7 @@ async function pdf(btn){const t=tableData();if(!t)return;if(btn){btn.disabled=tr
  catch(e){alert(e.message);}finally{if(btn){btn.disabled=false;btn.textContent='⬇ PDF';}}}
 
 async function load(){if(S.busy)return;S.busy=true;S.err='';draw();
- try{S.data=await rpc('alt_paper_data',{p_code:S.code,p_from:S.from,p_to:S.to,p_hist_days:180});S.from=S.data.from;S.to=S.data.to;}
+ try{S.data=S.code?await rpc('alt_paper_data',{p_code:S.code,p_from:S.from,p_to:S.to,p_hist_days:180}):await rpc('alt_paper_report',{p_from:S.from,p_to:S.to,p_hist_days:180});S.from=S.data.from;S.to=S.data.to;}
  catch(e){S.err=e.message;}finally{S.busy=false;draw();}}
 
 function draw(){const r=S.root;if(!r||!r.isConnected)return;r.innerHTML=html();const $=s=>r.querySelector(s);

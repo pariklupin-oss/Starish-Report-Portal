@@ -4,7 +4,7 @@ import {readTaskWorkbook} from './task-excel.js';
 import {analysisMetrics,monthlyAnalysis,dateAnalysis,metricMethod} from './analysis-model.js';import {recordValues,statsHtml} from './stats-analysis.js';
 import {buildReportTable} from './report-table.js?v=122';
 import {STAGES,STAGE_LABEL,pendingByStage} from './pending-stage.js?v=1';
-import {mountJobStatus} from './jobstatus.js?v=9';
+import {mountJobStatus} from './jobstatus.js?v=10';
 import {initAlerts,alertsFor,worst,cardAlertLines,reportAlertPanel,openLimitsEditor,ALERT_CSS,decorateReportTables,pdfCellLevel} from './alerts.js?v=6';
 import {REPORT_NAMES,fieldNames,inputType,MATERIALS,METERS,DEPARTMENTS,derived,summary,glueDays,glueKpis,WOOD_STEAM_PER_KG} from './report-model.js?v=151';
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -32,6 +32,9 @@ function checkProdViewer(){const ph=String(state?.user?.phone||'').replace(/\D/g
 const canViewPend=()=>{checkProdViewer();return admin()||plant()||viewExtra('Production Reports')||prodViewer;};
 const GLUE_REEL='Glue Consumption (Reel)', canViewGlueReel=()=>admin()||plant()||viewExtra(GLUE_REEL);
 const PAPER='Job Paper Status', canViewPaper=()=>admin()||plant()||viewExtra(PAPER);
+// 11-12-2026: Alternate Paper view inside Job Paper Status — only Owner / Plant Head, Mukesh, Rajesh (not marketing).
+const canViewAlt=()=>{checkProdViewer();return admin()||plant()||prodViewer;};
+const PAPER_VIEWS=()=>['Jobs','Paper Plan','Purchase Request','Spec Check',...(canViewAlt()?['Alternate Paper']:[])];
 const BOARD='Board Stock', canViewBoard=()=>admin()||plant()||viewExtra(BOARD);
 const taskManager=()=>admin()||!!(state?.user?.managedDepartments||[]).length;
 const departmentManager=()=>!!(state?.user?.managedDepartments||[]).length;
@@ -748,9 +751,12 @@ function paperHtml(){if(paperKey!==paperRange().join('|')&&!paperBusy){setTimeou
  const all=paperData.jobs||[],cnt=s=>all.filter(j=>j.status===s).length,q=paperQ.trim().toLowerCase();
  const stockAt=paperData.stockAt?new Date(paperData.stockAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
  const kp=[['Ready (paper in stock)',cnt('READY'),'READY'],['Ready with QC Hold / alt GSM',cnt('READY (QC / ALT)'),'READY (QC / ALT)'],['Partial',cnt('PARTIAL'),'PARTIAL'],['No paper',cnt('NO PAPER'),'NO PAPER'],['Corrugation done',cnt('CORRUGATION DONE'),'CORRUGATION DONE'],['Closed in ERP',cnt('CLOSED'),'CLOSED']];
+ if(paperView==='Alternate Paper'&&!canViewAlt())paperView='Jobs';
+ if(paperView==='Alternate Paper'){setTimeout(()=>{const el=document.getElementById('apPortal');if(el&&!el.dataset.on){el.dataset.on='1';import('./altpaper.js?v=2').then(m=>m.mountAltPaper(el,'',null)).catch(e=>{el.innerHTML='<div class="card">'+esc(e.message)+'</div>';});}},0);
+  return `<div class="toolbar"><label>View<select id="paperView">${option(PAPER_VIEWS(),paperView)}</select></label></div><div id="apPortal"></div>`;}
  let html=`<div class="kpis">${kp.map(k=>`<div class="card" data-paper-kpi="${esc(k[2])}" style="cursor:pointer;border-top:4px solid ${PAPER_COL[k[2]]}"><small>${esc(k[0])}</small><strong style="font-size:20px">${k[1]}</strong></div>`).join('')}</div>
  <p style="color:var(--muted);margin:6px 0 12px">Rules: Shade and BF exactly as per BOM. Reel size = BOM deckle up to deckle + 2 cm. QC Hold reels can be used after QC check. Top ply: only the BOM GSM is counted; other GSM stock is shown as alternate. Other plies (flute / liner): BOM GSM ± 20 is allowed. Balance = Plan qty − Corrugation done. Stock is given to jobs in plan-date order, so a reel is not counted for two jobs. Reel stock as of ${esc(stockAt)}.</p>
- <div class="toolbar"><label>View<select id="paperView">${option(['Jobs','Paper Plan','Purchase Request','Spec Check'],paperView)}</select></label><label>Plan date from<input type="date" id="paperFrom" value="${esc(paperRange()[0])}"></label><label>to<input type="date" id="paperTo" value="${esc(paperRange()[1])}"></label>${paperView==='Jobs'?`<label>Status<select id="paperSt">${option(['All','READY','READY (QC / ALT)','PARTIAL','NO PAPER','CORRUGATION DONE','CLOSED'],paperSt)}</select></label><input id="paperSearch" placeholder="Search WO / customer / item" value="${esc(paperQ)}">`:''}<button type="button" id="paperCsv" class="secondary">Download Excel (CSV)</button><button type="button" id="paperRetry" class="secondary">Refresh</button></div>`;
+ <div class="toolbar"><label>View<select id="paperView">${option(PAPER_VIEWS(),paperView)}</select></label><label>Plan date from<input type="date" id="paperFrom" value="${esc(paperRange()[0])}"></label><label>to<input type="date" id="paperTo" value="${esc(paperRange()[1])}"></label>${paperView==='Jobs'?`<label>Status<select id="paperSt">${option(['All','READY','READY (QC / ALT)','PARTIAL','NO PAPER','CORRUGATION DONE','CLOSED'],paperSt)}</select></label><input id="paperSearch" placeholder="Search WO / customer / item" value="${esc(paperQ)}">`:''}<button type="button" id="paperCsv" class="secondary">Download Excel (CSV)</button><button type="button" id="paperRetry" class="secondary">Refresh</button></div>`;
  if((paperData.noBom||[]).length)html+=`<div class="card" style="margin:0 0 12px;padding:10px 16px;border-left:4px solid #d35400"><b>BOM not found (${paperData.noBom.length}):</b> ${paperData.noBom.map(x=>esc(x.wo+' · '+x.item)).join(', ')} — <small>run 'Job Paper Status: BOM paper → SQL' in Control Center</small></div>`;
  if(paperView==='Spec Check'){const sc=specState,last=sc.list[0];const itemBox=`<div class="card" style="margin:0 0 12px"><h3 style="margin-top:0">Check by item code (BOM)</h3><form id="itemForm" class="toolbar" style="align-items:end"><label>Item code<input id="itemCode" value="${esc(itemState.code)}" placeholder="e.g. SA05890" style="width:140px;text-transform:uppercase" required></label><label>Qty (boxes, optional)<input id="itemQty" type="number" min="0" value="${esc(itemState.qty)}" style="width:130px"></label><button type="submit">Check item</button></form><small style="color:var(--muted)">Uses the BOM paper combination saved from ERP. Rules: shade and BF as BOM, reel size = deckle to deckle + 2 cm; Top ply only BOM GSM, other plies BOM GSM ± 20.</small>${itemHtml()}</div>`;
 
