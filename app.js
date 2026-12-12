@@ -1103,7 +1103,7 @@ async function reelStockPdf(){const b=$('#rsPdf');if(b)b.disabled=true;try{const
 document.addEventListener('click',e=>{if(e.target.id==='rsPdf')reelStockPdf();else if(e.target.id==='rsRetry'){rsKey='';rsErr='';render();}});
 /* Reel Stock tap detail (12-12-2026): tap a date -> reels of that day (Inward / Consumed / Adjusted); Closing -> current stock reels. Supabase read-only. */
 const rsDetail={},rsDetailView={kind:'inward',q:''};let rsDetailCur=null,rsNowData=null;
-const rsKinds=[['inward','Inward'],['qc_in','QC passed'],['cons','Consumed'],['adj','Adjusted']];
+const rsKinds=[['inward','Inward (QC passed)'],['qc_in','QC pending (GRN)'],['cons','Consumed'],['adj','Adjusted']];
 function rsGrade(x){return `${esc(x.gsm||'')} / ${esc(x.bf||'')} / ${esc(x.size||'')} / ${esc(x.shade||'')}`;}
 function rsDetailHtml(){const d=rsDetailCur;if(!d)return '<p>Loading…</p>';if(d.now){const rows=(d.reels||[]).filter(x=>!rsDetailView.q||JSON.stringify(x).toLowerCase().includes(rsDetailView.q));const g={};for(const x of rows){const k=x.gsm+'|'+x.bf+'|'+x.size+'|'+x.shade;const o=g[k]=g[k]||{...x,n:0,kg:0,qn:0,qkg:0};o.n++;o.kg+=reelNum(x.kg);if(x.type==='QC Hold'){o.qn++;o.qkg+=reelNum(x.kg);}}
   return `<p>Current stock reels (ERP stock + QC Hold), as on ${esc(d.at||'')}. ${rows.length} reels · ${reelT(rows.reduce((a,x)=>a+reelNum(x.kg),0)/1000)} t</p><input id="rsDetQ" placeholder="Search reel / GSM / BF / size / shade" value="${esc(rsDetailView.q)}" style="width:100%;margin:6px 0">
