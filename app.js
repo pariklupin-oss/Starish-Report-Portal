@@ -36,7 +36,8 @@ const PAPER='Job Paper Status', canViewPaper=()=>admin()||plant()||viewExtra(PAP
 const REEL_STOCK='Reel Stock', canViewReelStock=()=>admin()||plant()||viewExtra(REEL_STOCK)||viewExtra('Reel Consumption');
 // 11-12-2026: Alternate Paper view inside Job Paper Status — only Owner / Plant Head, Mukesh, Rajesh (not marketing).
 const canViewAlt=()=>{checkProdViewer();return admin()||plant()||prodViewer;};
-const PAPER_VIEWS=()=>['Jobs','Paper Plan','Purchase Request','Spec Check',...(canViewAlt()?['Alternate Paper']:[])];
+// 14-12-2026: Paper P&L (job card wise expected vs actual paper, GSM + mill) — same access as Alternate Paper.
+const PAPER_VIEWS=()=>['Jobs','Paper Plan','Purchase Request','Spec Check',...(canViewAlt()?['Alternate Paper','Paper P&L']:[])];
 const BOARD='Board Stock', canViewBoard=()=>admin()||plant()||viewExtra(BOARD);
 const taskManager=()=>admin()||!!(state?.user?.managedDepartments||[]).length;
 const departmentManager=()=>!!(state?.user?.managedDepartments||[]).length;
@@ -749,7 +750,10 @@ const paperBadge=s=>`<b style="color:#fff;background:${PAPER_COL[s]||'#555'};pad
 const paperChips=(key,label,opts,cur)=>`<div class="paper-chips" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><small style="min-width:max-content">${esc(label)}</small>${opts.map(o=>{const v=Array.isArray(o)?o[0]:o,t=Array.isArray(o)?o[1]:o;return `<button type="button" data-chip="${esc(key)}" data-val="${esc(v)}" class="${String(v)===String(cur)?'':'secondary'}" style="padding:7px 12px;font-size:13px">${esc(t)}</button>`}).join('')}</div>`;
 const paperKg=v=>reelNum(v).toLocaleString('en-IN',{maximumFractionDigits:1});
 const paperDate=v=>v?String(v).slice(0,10).split('-').reverse().join('-'):'';
-function paperHtml(){if(paperKey!==paperRange().join('|')&&!paperBusy){setTimeout(loadPaper,0);return '<div class="card">Loading Job Paper Status…</div>';}
+function paperHtml(){if(paperView==='Paper P&L'&&!canViewAlt())paperView='Jobs';
+ if(paperView==='Paper P&L'){setTimeout(()=>{const el=document.getElementById('plPortal');if(el&&!el.dataset.on){el.dataset.on='1';import('./paperpl.js?v=1').then(m=>m.mountPaperPL(el)).catch(e=>{el.innerHTML='<div class="card">'+esc(e.message)+'</div>';});}},0);
+  return `<div class="toolbar"><label>View<select id="paperView">${option(PAPER_VIEWS(),paperView)}</select></label></div><div id="plPortal"></div>`;}
+ if(paperKey!==paperRange().join('|')&&!paperBusy){setTimeout(loadPaper,0);return '<div class="card">Loading Job Paper Status…</div>';}
  if(paperErr)return `<div class="card">Job Paper Status could not load: ${esc(paperErr)} <button type="button" id="paperRetry">Try again</button></div>`;
  if(paperBusy||!paperData)return '<div class="card">Loading Job Paper Status…</div>';
  const all=paperData.jobs||[],cnt=s=>all.filter(j=>j.status===s).length,q=paperQ.trim().toLowerCase();
