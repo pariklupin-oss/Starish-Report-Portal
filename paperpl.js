@@ -35,17 +35,15 @@ function detailHtml(wo){const d=S.det[wo];if(S.detBusy===wo)return '<div class="
  </tbody></table></div><small>Pink rows = reel booked fully used (balance 0). If the reel actually came back with a bit, the actual kg is too high.</small></div>`;}
 
 /* Shift wise totals (Mukesh 14-12): Day 07:50-18:30, Night 18:30-05:30. Planned = BOM paper of counted jobs. */
-function shiftRows(d){const sh=(d.shifts||[]).slice(),t={d:'',shift:'Total',wos:0,ok_wos:0,noerp:0,check:0,boxes:0,exp_kg:0,act_kg:0,act_all:0,rej_kg:0,proc_kg:0};
- sh.forEach(r=>['wos','ok_wos','noerp','check','boxes','exp_kg','act_kg','act_all','rej_kg','proc_kg'].forEach(k=>t[k]+=num(r[k])));return sh.length>1?sh.concat([t]):sh;}
-function shiftJobsHtml(r){const js=(S.data?.jobs||[]).filter(j=>j.d===r.d&&(j.shift||'?')===r.shift);
- return `<tr class="pl-drow"><td colspan="9"><div class="pl-wrap"><table class="pl-t"><thead><tr><th>Production date</th><th>Shift / start</th><th>Work order</th><th>Customer</th><th>Item</th><th class="n">Boxes</th><th class="n">Planned kg</th><th class="n">Actual kg</th><th class="n">Waste kg</th><th class="n">Waste %</th><th>Status</th></tr></thead><tbody>
- ${js.map(j=>`<tr><td>${esc(dmy(j.d))}</td><td>${esc(j.shift||'')} ${esc(j.start_time||'')}</td><td><b>${esc(j.wo)}</b></td><td>${esc(j.customer||'')}</td><td>${esc(j.model||j.item||'')}<small>${esc(j.model&&j.item?j.item:'')}</small></td><td class="n">${fmt(j.prod)}</td><td class="n">${j.exp_kg==null?'—':fmt(j.exp_kg)}</td><td class="n">${j.act_kg==null?'—':fmt(j.act_kg)}</td><td class="n ${vcls(j.var_kg)}">${j.var_kg==null?'—':sgn(j.var_kg)}</td><td class="n ${vcls(j.var_kg)}">${j.var_pct==null?'—':(num(j.var_pct)>0?'+':'')+j.var_pct+'%'}</td><td>${stTag(j.status)}</td></tr>`).join('')||'<tr><td colspan="11" class="pl-empty">No job cards.</td></tr>'}
- </tbody></table></div></td></tr>`;}
+function shiftRows(d){const K=['wos','ok_wos','noerp','check','boxes','exp_kg','act_kg','act_all','rej_kg','proc_kg'],m={},t={d:'',shift:'Total'};K.forEach(k=>t[k]=0);
+ /* cumulative per shift over the selected dates (Mukesh 14-12) */
+ (d.shifts||[]).forEach(r=>{const g=m[r.shift]||(m[r.shift]={shift:r.shift,days:0});g.days++;K.forEach(k=>{g[k]=num(g[k])+num(r[k]);t[k]+=num(r[k]);});});
+ const sh=['Day','Night','?'].filter(x=>m[x]).map(x=>m[x]);return sh.length>1?sh.concat([t]):sh;}
 function shiftHtml(d){const rows=shiftRows(d);if(!rows.length)return '';
- return `<div class="pl-wrap pl-shift"><table class="pl-t"><thead><tr><th>Production date</th><th>Shift</th><th class="n">Job cards</th><th class="n">Boxes</th><th class="n">Planned paper (BOM) t</th><th class="n">Actual paper t</th><th class="n">Waste t</th><th class="n">Waste %</th><th class="n">Not counted</th></tr></thead><tbody>
- ${rows.map(r=>{const w=num(r.act_kg)-num(r.exp_kg);const key=r.d+'|'+r.shift,isT=r.shift==='Total',op=S.shOpen===key;return `<tr class="${isT?'r-tot':'pl-row'}${op?' on':''}"${isT?'':` data-plsh="${esc(key)}" title="Tap to see job cards"`}><td>${isT?'':(op?'▾ ':'▸ ')}${esc(dmy(r.d))}</td><td><b>${esc(r.shift==='?'?'Time missing':r.shift)}</b></td><td class="n">${fmt(r.wos)}<small>${fmt(r.ok_wos)} counted</small></td><td class="n">${fmt(r.boxes)}</td><td class="n">${ton(r.exp_kg)}</td><td class="n">${ton(r.act_kg)}</td><td class="n ${vcls(w)}"><b>${w>0?'+':''}${ton(w)}</b></td><td class="n ${vcls(w)}"><b>${pct(w,r.exp_kg)}</b></td><td class="n"><small>${fmt(r.check)} check data · ${fmt(r.noerp)} no ERP paper<br>all jobs actual ${ton(r.act_all)} t</small></td></tr>${op?shiftJobsHtml(r):''}`;}).join('')}
+ return `<div class="pl-wrap pl-shift"><table class="pl-t"><thead><tr><th>Shift (all selected dates)</th><th class="n">Job cards</th><th class="n">Boxes</th><th class="n">Planned paper (BOM) t</th><th class="n">Actual paper t</th><th class="n">Waste t</th><th class="n">Waste %</th><th class="n">Not counted</th></tr></thead><tbody>
+ ${rows.map(r=>{const w=num(r.act_kg)-num(r.exp_kg);const isT=r.shift==='Total',op=S.sh===r.shift;return `<tr class="${isT?'r-tot':'pl-row'}${op?' on':''}"${isT?'':` data-plsh="${esc(r.shift)}" title="Tap to show only this shift's job cards"`}><td><b>${esc(r.shift==='?'?'Time missing':r.shift)}</b></td><td class="n">${fmt(r.wos)}<small>${fmt(r.ok_wos)} counted</small></td><td class="n">${fmt(r.boxes)}</td><td class="n">${ton(r.exp_kg)}</td><td class="n">${ton(r.act_kg)}</td><td class="n ${vcls(w)}"><b>${w>0?'+':''}${ton(w)}</b></td><td class="n ${vcls(w)}"><b>${pct(w,r.exp_kg)}</b></td><td class="n"><small>${fmt(r.check)} check data · ${fmt(r.noerp)} no ERP paper<br>all jobs actual ${ton(r.act_all)} t</small></td></tr>`;}).join('')}
  </tbody></table></div>
- <p class="pl-note"><b>Tap a date / shift row</b> to see its job cards (work order, customer, item, waste). Day shift 07:50 AM – 6:30 PM, Night shift 6:30 PM – 5:30 AM (night after 12 midnight counts in the previous production date). Planned / Actual / Waste use only counted job cards (BOM + production + ERP paper, no data problem). Waste = Actual − Planned.</p>`;}
+ <p class="pl-note"><b>Tap Day or Night</b> to show only that shift's job cards below (tap again for both). Day shift 07:50 AM – 6:30 PM, Night shift 6:30 PM – 5:30 AM (night after 12 midnight counts in the previous production date). Planned / Actual / Waste use only counted job cards (BOM + production + ERP paper, no data problem). Waste = Actual − Planned.</p>`;}
 
 function html(){const d=S.data;
  const head=`<div class="pl-top"><h2>Paper P&amp;L — job card wise (paper only)</h2><div class="pl-note"><b>Production date: ${esc(S.from===S.to?dmy(S.from):dmy(S.from)+' to '+dmy(S.to))}</b>${S.sh!=='all'?' · '+esc(S.sh)+' shift':''}${S.busy?' · loading…':''}</div></div>`;
@@ -158,7 +156,7 @@ async function dailyPdf(btn){const day=S.day||S.to;if(!day)return;if(btn){btn.di
  catch(e){alert(e.message);}finally{if(btn){btn.disabled=false;btn.textContent='⬇ Daily A4 PDF';}}}
 
 async function load(){if(S.busy){S.again=true;return;}S.busy=true;S.again=false;S.err='';draw();const f=S.from,t=S.to;
- try{const d=await rpc('job_paper_pl',{p_from:f,p_to:t});if(S.from===f&&S.to===t){S.data=d;S.from=d.from;S.to=d.to;S.det={};S.open='';S.shOpen='';}else S.again=true;}
+ try{const d=await rpc('job_paper_pl',{p_from:f,p_to:t});if(S.from===f&&S.to===t){S.data=d;S.from=d.from;S.to=d.to;S.det={};S.open='';}else S.again=true;}
  catch(e){S.err=e.message;}finally{S.busy=false;draw();if(S.again)load();}}
 async function openJob(wo){if(S.open===wo){S.open='';draw();return;}S.open=wo;if(S.det[wo]){draw();return;}S.detBusy=wo;draw();
  try{S.det[wo]=await rpc('job_paper_pl',{p_wo:wo});}catch(e){S.det[wo]={err:e.message};}finally{S.detBusy='';draw();}}
@@ -169,7 +167,7 @@ function draw(){const r=S.root;if(!r||!r.isConnected)return;r.innerHTML=html();c
  if($('#plSh'))$('#plSh').onchange=e=>{S.sh=e.target.value;draw();};if($('#plQ'))$('#plQ').oninput=e=>{S.q=e.target.value;const pos=e.target.selectionStart;draw();const s=r.querySelector('#plQ');if(s){s.focus();s.setSelectionRange(pos,pos);}};
  r.querySelectorAll('[data-plt]').forEach(b=>b.onclick=()=>{S.tab=b.dataset.plt;draw();});
  r.querySelectorAll('[data-plst]').forEach(b=>b.onclick=()=>{S.st=b.dataset.plst;S.tab='jobs';draw();});
- r.querySelectorAll('[data-plsh]').forEach(b=>b.onclick=()=>{S.shOpen=S.shOpen===b.dataset.plsh?'':b.dataset.plsh;draw();});
+ r.querySelectorAll('[data-plsh]').forEach(b=>b.onclick=()=>{S.sh=S.sh===b.dataset.plsh?'all':b.dataset.plsh;S.tab='jobs';draw();});
  r.querySelectorAll('[data-plwo]').forEach(b=>b.onclick=()=>openJob(b.dataset.plwo));}
 
 export function mountPaperPL(el,o){if(!el)return;S.root=el;el.classList.add('pl-root');o=o||{};
