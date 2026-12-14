@@ -48,7 +48,7 @@ function shiftHtml(d){const rows=shiftRows(d);if(!rows.length)return '';
  <p class="pl-note"><b>Tap a date / shift row</b> to see its job cards (work order, customer, item, waste). Day shift 07:50 AM – 6:30 PM, Night shift 6:30 PM – 5:30 AM (night after 12 midnight counts in the previous production date). Planned / Actual / Waste use only counted job cards (BOM + production + ERP paper, no data problem). Waste = Actual − Planned.</p>`;}
 
 function html(){const d=S.data;
- const head=`<div class="pl-top"><h2>Paper P&amp;L — job card wise (paper only)</h2></div>`;
+ const head=`<div class="pl-top"><h2>Paper P&amp;L — job card wise (paper only)</h2><div class="pl-note"><b>Production date: ${esc(S.from===S.to?dmy(S.from):dmy(S.from)+' to '+dmy(S.to))}</b>${S.sh!=='all'?' · '+esc(S.sh)+' shift':''}${S.busy?' · loading…':''}</div></div>`;
  if(!d)return head+`<div class="pl-card">${S.busy?'Loading…':esc(S.err||'Loading…')}</div>`;
  const s=d.summary||{},v=num(s.act_kg)-num(s.exp_kg);
  const kpi=`<div class="pl-kpis">
@@ -63,7 +63,7 @@ function html(){const d=S.data;
  if(S.tab==='jobs'){const js=jobsList();
   body=`<p class="pl-note">Expected = ERP BOM paper (kg per box, all plies) × corrugation Production Qty. Actual = ERP reel-wise paper consumption of that job card. <b>Rejection</b> = BOM kg × corrugation Rej Qty. <b>GSM change</b> = extra/less paper because a different GSM than BOM was used. <b>Process waste</b> = the rest (setup, splice, trim, bit reel not returned). <b>Date</b> = Production Date of the corrugation entry; every corrugation production entry is listed. <b>No paper in ERP</b> = produced but no reel consumption saved in ERP yet. <b>Check data</b> = actual is more than 1.5× or less than 0.85× of expected — usually full reels booked with balance 0, or one reel booked on another job. Tap a job card for ply and reel detail.</p>
   <div class="pl-wrap"><table class="pl-t"><thead><tr><th>Production date</th><th>Work order</th><th>Customer</th><th>Item</th><th class="n">Boxes</th><th class="n">Planned kg</th><th class="n">Actual kg</th><th class="n">Waste kg</th><th class="n">Rejection</th><th class="n">GSM change</th><th class="n">Process waste</th><th>GSM used</th><th>Status</th></tr></thead><tbody>
-  ${js.map(j=>`<tr class="pl-row${S.open===j.wo?' on':''}" data-plwo="${esc(j.wo)}"><td>${esc(dmy(j.d))}<small>${esc(j.shift||'')} ${esc(j.start_time||'')}</small></td><td><b>${esc(j.wo)}</b><small>${fmt(j.reels)} reels${num(j.full0)?' · '+fmt(j.full0)+' full':''}</small></td><td>${esc(j.customer)}</td><td>${esc(j.model||j.item)}</td><td class="n">${fmt(j.prod)}<small>rej ${fmt(j.rej)}</small></td>
+  ${js.map(j=>`<tr class="pl-row${S.open===j.wo?' on':''}" data-plwo="${esc(j.wo)}"><td>${esc(dmy(j.d))}<small>${esc(j.shift||'')} ${esc(j.start_time||'')}</small></td><td><b>${esc(j.wo)}</b><small>${fmt(j.reels)} reels${num(j.full0)?' · '+fmt(j.full0)+' full':''}</small></td><td>${esc(j.customer)}</td><td>${esc(j.model||j.item)}<small>${esc(j.model&&j.item?j.item:'')}</small></td><td class="n">${fmt(j.prod)}<small>rej ${fmt(j.rej)}</small></td>
    <td class="n">${j.exp_kg==null?'—':fmt(j.exp_kg)}</td><td class="n">${j.act_kg==null?'—':fmt(j.act_kg)}</td><td class="n ${vcls(j.var_kg)}">${j.var_kg==null?'—':sgn(j.var_kg)}<small>${j.var_pct==null?'':(num(j.var_pct)>0?'+':'')+j.var_pct+'%'}</small></td>
    <td class="n">${j.rej_kg==null?'—':fmt(j.rej_kg)}</td><td class="n">${j.gsm_kg==null||!num(j.gsm_kg)?'—':sgn(j.gsm_kg)}</td><td class="n ${vcls(j.proc_kg)}">${j.proc_kg==null?'—':sgn(j.proc_kg)}</td>
    <td><small>${esc((j.gsm_change||'Same as BOM').split(', ').map(x=>GT[x]||x).join(', '))}</small></td><td>${stTag(j.status)}</td></tr>${S.open===j.wo?`<tr class="pl-drow"><td colspan="13">${detailHtml(j.wo)}</td></tr>`:''}`).join('')||'<tr><td colspan="13" class="pl-empty">No job cards for this filter.</td></tr>'}
@@ -157,9 +157,9 @@ async function dailyPdf(btn){const day=S.day||S.to;if(!day)return;if(btn){btn.di
   doc.save('Paper_PL_Daily_'+day+'.pdf');}
  catch(e){alert(e.message);}finally{if(btn){btn.disabled=false;btn.textContent='⬇ Daily A4 PDF';}}}
 
-async function load(){if(S.busy)return;S.busy=true;S.err='';draw();
- try{S.data=await rpc('job_paper_pl',{p_from:S.from,p_to:S.to});S.from=S.data.from;S.to=S.data.to;S.det={};S.open='';}
- catch(e){S.err=e.message;}finally{S.busy=false;draw();}}
+async function load(){if(S.busy){S.again=true;return;}S.busy=true;S.again=false;S.err='';draw();const f=S.from,t=S.to;
+ try{const d=await rpc('job_paper_pl',{p_from:f,p_to:t});if(S.from===f&&S.to===t){S.data=d;S.from=d.from;S.to=d.to;S.det={};S.open='';S.shOpen='';}else S.again=true;}
+ catch(e){S.err=e.message;}finally{S.busy=false;draw();if(S.again)load();}}
 async function openJob(wo){if(S.open===wo){S.open='';draw();return;}S.open=wo;if(S.det[wo]){draw();return;}S.detBusy=wo;draw();
  try{S.det[wo]=await rpc('job_paper_pl',{p_wo:wo});}catch(e){S.det[wo]={err:e.message};}finally{S.detBusy='';draw();}}
 
@@ -172,10 +172,13 @@ function draw(){const r=S.root;if(!r||!r.isConnected)return;r.innerHTML=html();c
  r.querySelectorAll('[data-plsh]').forEach(b=>b.onclick=()=>{S.shOpen=S.shOpen===b.dataset.plsh?'':b.dataset.plsh;draw();});
  r.querySelectorAll('[data-plwo]').forEach(b=>b.onclick=()=>openJob(b.dataset.plwo));}
 
-export function mountPaperPL(el){if(!el)return;S.root=el;el.classList.add('pl-root');
+export function mountPaperPL(el,o){if(!el)return;S.root=el;el.classList.add('pl-root');o=o||{};
  if(!document.getElementById('plCss')){const s=document.createElement('style');s.id='plCss';s.textContent=CSS;document.head.appendChild(s);}
  if(!S.to){const t=new Date();S.to=iso(new Date(t.getTime()-864e5));S.from=iso(new Date(t.getTime()-30*864e5));S.day=S.to;S.st='ok';}
- draw();if(!S.data)load();}
+ /* Follow the portal's top From / To / Shift filter (Mukesh 14-12: 12-12 selected but 30 days shown) */
+ let chg=false;if(o.from&&o.to){const f=o.from<=o.to?o.from:o.to,t=o.from<=o.to?o.to:o.from;if(f!==S.from||t!==S.to){S.from=f;S.to=t;S.day=t;chg=true;}}
+ if(o.shift){const sh=['Day','Night'].includes(o.shift)?o.shift:'all';if(sh!==S.sh)S.sh=sh;}
+ draw();if(!S.data||chg)load();}
 
 const CSS=`.pl-root{max-width:1500px}
 .pl-top{display:flex;align-items:center;gap:12px;margin-bottom:12px}.pl-top h2{margin:0;font-size:20px}
