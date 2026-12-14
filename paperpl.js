@@ -172,7 +172,7 @@ function draw(){const r=S.root;if(!r||!r.isConnected)return;r.innerHTML=html();c
 
 export function mountPaperPL(el,o){if(!el)return;S.root=el;el.classList.add('pl-root');o=o||{};
  if(!document.getElementById('plCss')){const s=document.createElement('style');s.id='plCss';s.textContent=CSS;document.head.appendChild(s);}
- if(!S.to){const t=new Date();S.to=iso(new Date(t.getTime()-864e5));S.from=iso(new Date(t.getTime()-30*864e5));S.day=S.to;S.st='ok';}
+ if(!S.to){const t=new Date();S.to=iso(new Date(t.getTime()-864e5));S.from=iso(new Date(t.getTime()-30*864e5));S.day=S.to;S.st='all';}
  /* Follow the portal's top From / To / Shift filter (Mukesh 14-12: 12-12 selected but 30 days shown) */
  let chg=false;if(o.from&&o.to){const f=o.from<=o.to?o.from:o.to,t=o.from<=o.to?o.to:o.from;if(f!==S.from||t!==S.to){S.from=f;S.to=t;S.day=t;chg=true;}}
  if(o.shift){const sh=['Day','Night'].includes(o.shift)?o.shift:'all';if(sh!==S.sh)S.sh=sh;}
