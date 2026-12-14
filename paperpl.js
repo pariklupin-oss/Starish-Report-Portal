@@ -14,7 +14,7 @@ const dmy=s=>s?String(s).slice(0,10).split('-').reverse().join('-'):'';
 const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
 async function rpc(fn,body){const r=await fetch(URL_+fn,{method:'POST',headers:{apikey:KEY_,Authorization:'Bearer '+KEY_,'Content-Type':'application/json'},body:JSON.stringify(body)});const t=await r.text();let j=null;try{j=t?JSON.parse(t):null}catch{}if(!r.ok)throw Error((j&&(j.message||j.hint))||('Server error '+r.status));return j;}
 
-const S={root:null,data:null,busy:false,err:'',from:'',to:'',tab:'jobs',q:'',st:'all',open:'',det:{},detBusy:'',day:'',sh:'all'};
+const S={root:null,data:null,busy:false,err:'',from:'',to:'',tab:'own',q:'',st:'all',open:'',det:{},detBusy:'',day:'',sh:'all'};
 const ST={'GOOD':['Good (up to 3% extra)','pl-good'],'WATCH':['Watch (3-8%)','pl-watch'],'HIGH WASTE':['High waste (>8%)','pl-high'],'CHECK DATA':['Check data','pl-check'],'NO BOM':['No BOM','pl-grey'],'NO PRODUCTION':['No production qty','pl-grey'],'NO ERP PAPER':['No paper in ERP','pl-noerp'],'NOT RUN':['Not run','pl-grey']};
 const stTag=s=>{const x=ST[s]||[s,'pl-grey'];return `<span class="pl-st ${x[1]}">${esc(x[0])}</span>`;};
 const GT={'SAME GSM':'Same GSM as BOM','HIGHER GSM':'Higher GSM than BOM','LOWER GSM':'Lower GSM than BOM','NOT IN BOM':'Ply not in BOM','NOT USED':'BOM ply not booked'};
@@ -34,17 +34,53 @@ function detailHtml(wo){const d=S.det[wo];if(S.detBusy===wo)return '<div class="
  ${rs.map(r=>`<tr${num(r.end)===0?' class="r-full"':''}><td>${esc(r.ply)}</td><td>${esc(r.reel)}</td><td>${esc(r.mill)}</td><td>${fmt(r.gsm)} / ${esc(r.bf)} / ${esc(r.shade)}</td><td class="n">${esc(r.size)}</td><td class="n">${fmt(r.start)}</td><td class="n">${fmt(r.end)}</td><td class="n">${fmt(r.kg)}</td><td><small>${esc(r.supplier)}</small></td></tr>`).join('')}
  </tbody></table></div><small>Pink rows = reel booked fully used (balance 0). If the reel actually came back with a bit, the actual kg is too high.</small></div>`;}
 
+/* Owner report (Mukesh 14-12): customer -> item -> job card; OK jobs kept apart, rest highlighted with reason, GSM and mill. */
+const OKS=['GOOD'],CNT=['GOOD','WATCH','HIGH WASTE'];
+const mshort=s=>String(s||'').replace(/\(.*?\)/g,'').replace(/\b([A-Z])\.(?=[A-Z]\b|[A-Z]\.)/g,'$1').replace(/\b(pvt|private|ltd|limited|llp|industries|industry|paper|papers|mills?|co|company|and)\b\.?/gi,'').replace(/[.,]/g,' ').replace(/\s+/g,' ').trim().split(' ').slice(0,2).join(' ')||String(s||'?');
+const millTxt=j=>(j.mills||[]).map(m=>mshort(m.s)+(m.pw==null?'':' '+(num(m.pw)>0?'+':'')+m.pw+'%')).join(', ');
+const gsmTxt=j=>!j.gsm_change?'Same GSM as BOM':j.gsm_change.split(', ').map(x=>GT[x]||x).join(', ')+(num(j.gsm_kg)?' ('+sgn(j.gsm_kg)+' kg)':'');
+function why(j){const s=j.status;
+ if(s==='HIGH WASTE'||s==='WATCH'){const r=[];if(num(j.proc_kg)>0)r.push('process waste '+fmt(j.proc_kg)+' kg');if(num(j.rej_kg)>0)r.push('rejection '+fmt(j.rej_kg)+' kg');if(num(j.gsm_kg)>0)r.push('higher GSM '+fmt(j.gsm_kg)+' kg');
+  const bad=(j.mills||[]).filter(m=>m.pw!=null&&num(m.pw)>8).map(m=>mshort(m.s));if(bad.length)r.push('high loss on '+bad.join(', ')+' reels');if(num(j.full0))r.push(fmt(j.full0)+' reels booked fully (balance 0)');return r.join('; ');}
+ if(s==='CHECK DATA')return 'Actual paper '+(num(j.act_kg)>num(j.exp_kg)?'far above':'far below')+' planned: check reels booked to this job ('+fmt(j.full0)+' full reels, balance 0)';
+ if(s==='NO ERP PAPER')return 'Produced but paper not booked in ERP';if(s==='NO BOM')return 'No BOM paper for this item';if(s==='NO PRODUCTION')return 'No production qty';if(s==='NOT RUN')return 'Not run';return '';}
+function ownGroups(){const q=S.q.trim().toLowerCase();const js=(S.data?.jobs||[]).filter(j=>(S.sh==='all'||j.shift===S.sh)&&match(j,q));const cu={};
+ js.forEach(j=>{const c=cu[j.customer||'?']||(cu[j.customer||'?']={name:j.customer||'?',items:{},jobs:0,ok:0,att:0,exp:0,act:0});const it=j.model||j.item||'?',g=c.items[it]||(c.items[it]={name:it,jobs:[]});g.jobs.push(j);
+  c.jobs++;if(OKS.includes(j.status))c.ok++;else c.att++;if(CNT.includes(j.status)){c.exp+=num(j.exp_kg);c.act+=num(j.act_kg);}});
+ const list=Object.values(cu).map(c=>({...c,items:Object.values(c.items).map(i=>{const cj=i.jobs.filter(j=>CNT.includes(j.status)),sm=cj.filter(j=>!j.gsm_change),ot=cj.filter(j=>j.gsm_change);
+   const wp=a=>{const e=a.reduce((t,j)=>t+num(j.exp_kg),0),p=a.reduce((t,j)=>t+num(j.proc_kg),0);return e?(100*p/e).toFixed(1):null;};const mm={};
+   cj.forEach(j=>(j.mills||[]).forEach(m=>{if(m.pw==null)return;const x=mm[m.s]||(mm[m.s]={s:m.s,kg:0,w:0});x.kg+=num(m.kg);x.w+=num(m.kg)*num(m.pw);}));
+   const ml=Object.values(mm).filter(x=>x.kg>100).map(x=>({s:x.s,pw:(x.w/x.kg).toFixed(1)})).sort((a,b)=>a.pw-b.pw);
+   return {...i,same:sm.length?{n:sm.length,pw:wp(sm)}:null,other:ot.length?{n:ot.length,pw:wp(ot)}:null,best:ml[0],worst:ml.length>1?ml[ml.length-1]:null};}).sort((a,b)=>b.jobs.length-a.jobs.length)}));
+ return list.sort((a,b)=>(b.act-b.exp)-(a.act-a.exp)||b.jobs-a.jobs);}
+function itemNote(i){const r=[];if(i.same&&i.other)r.push(`Same GSM ${i.same.pw}% process waste (${i.same.n} jobs) vs other GSM ${i.other.pw}% (${i.other.n} jobs): <b>${Math.abs(num(i.same.pw)-num(i.other.pw))<0.5?'no real difference':num(i.same.pw)<num(i.other.pw)?'same GSM better':'other GSM ran better'}</b>`);
+ else if(i.same)r.push(`Same GSM: ${i.same.pw}% process waste (${i.same.n} jobs)`);else if(i.other)r.push(`Other GSM: ${i.other.pw}% process waste (${i.other.n} jobs)`);
+ if(i.best)r.push(`Best mill: <b>${esc(mshort(i.best.s))}</b> ${i.best.pw}%`+(i.worst?` · most loss: ${esc(mshort(i.worst.s))} ${i.worst.pw}%`:''));return r.join(' · ');}
+function ownHtml(){const cs=ownGroups();if(!cs.length)return '<div class="pl-card">No job cards.</div>';
+ const row=(j,hl)=>`<tr class="pl-row${hl&&['HIGH WASTE','CHECK DATA'].includes(j.status)?' r-bad':hl?' r-att':''}" data-plwo="${esc(j.wo)}"><td>${esc(dmy(j.d))}<small>${esc(j.shift||'')} ${esc(j.start_time||'')}</small></td><td><b>${esc(j.wo)}</b></td><td class="n">${fmt(j.prod)}</td><td class="n">${j.exp_kg==null?'—':fmt(j.exp_kg)}</td><td class="n">${j.act_kg==null?'—':fmt(j.act_kg)}</td><td class="n ${vcls(j.var_kg)}">${j.var_kg==null?'—':sgn(j.var_kg)}<small>${j.var_pct==null?'':(num(j.var_pct)>0?'+':'')+j.var_pct+'%'}</small></td><td><small>${esc(gsmTxt(j))}</small></td><td><small>${esc(millTxt(j))||'—'}</small></td><td>${stTag(j.status)}${hl?`<small>${esc(why(j))}</small>`:''}</td></tr>${S.open===j.wo?`<tr class="pl-drow"><td colspan="9">${detailHtml(j.wo)}</td></tr>`:''}`;
+ const th='<thead><tr><th>Production date</th><th>Work order</th><th class="n">Boxes</th><th class="n">Planned kg</th><th class="n">Actual kg</th><th class="n">Waste kg</th><th>GSM used</th><th>Mill (process waste %)</th><th>Status / reason</th></tr></thead>';
+ const sec=(att)=>cs.map(c=>{const its=c.items.map(i=>({...i,js:i.jobs.filter(j=>att!==OKS.includes(j.status))})).filter(i=>i.js.length);if(!its.length)return '';
+   return `<div class="pl-cust"><h3>${esc(c.name)} <small>${fmt(c.jobs)} job cards · ${fmt(c.ok)} OK · ${fmt(c.att)} need attention · waste ${c.exp?pct(c.act-c.exp,c.exp):'—'}</small></h3>
+   ${its.map(i=>`<div class="pl-item"><b>${esc(i.name)}</b>${itemNote(i)?`<div class="pl-inote">${itemNote(i)}</div>`:''}<div class="pl-wrap"><table class="pl-t">${th}<tbody>${i.js.map(j=>row(j,att)).join('')}</tbody></table></div></div>`).join('')}</div>`;}).join('');
+ const sumr=cs.map(c=>`<tr><td><b>${esc(c.name)}</b></td><td class="n">${fmt(c.jobs)}</td><td class="n pl-green">${fmt(c.ok)}</td><td class="n ${c.att?'pl-red':''}">${fmt(c.att)}</td><td class="n">${ton(c.exp)}</td><td class="n">${ton(c.act)}</td><td class="n ${vcls(c.act-c.exp)}"><b>${c.exp?pct(c.act-c.exp,c.exp):'—'}</b></td></tr>`).join('');
+ const nAtt=cs.reduce((t,c)=>t+c.att,0),nOk=cs.reduce((t,c)=>t+c.ok,0);
+ return `<p class="pl-note"><b>Owner report.</b> Customer → item → job card. <b>OK</b> = waste up to 3% over BOM. Everything else is in <b>Needs attention</b> with the reason. <b>GSM used</b> = same or different GSM than BOM (kg = extra/less paper weight because of GSM). <b>Mill %</b> = process waste on that mill's reels in this job (lower is better). Per item: same vs other GSM and best mill, from counted job cards. Tap a job card for ply and reel detail.</p>
+ <div class="pl-wrap"><table class="pl-t"><thead><tr><th>Customer</th><th class="n">Job cards</th><th class="n">OK</th><th class="n">Need attention</th><th class="n">Planned t</th><th class="n">Actual t</th><th class="n">Waste %</th></tr></thead><tbody>${sumr}</tbody></table></div>
+ <h2 class="pl-sec bad">Needs attention (${fmt(nAtt)} job cards)</h2>${sec(true)||'<div class="pl-card">None.</div>'}
+ <h2 class="pl-sec ok">OK job cards (${fmt(nOk)})</h2>${sec(false)||'<div class="pl-card">None.</div>'}`;}
 /* Shift wise totals (Mukesh 14-12): Day 07:50-18:30, Night 18:30-05:30. Planned = BOM paper of counted jobs. */
-function shiftRows(d){const sh=(d.shifts||[]).slice(),t={d:'',shift:'Total',wos:0,ok_wos:0,noerp:0,check:0,boxes:0,exp_kg:0,act_kg:0,act_all:0,rej_kg:0,proc_kg:0};
- sh.forEach(r=>['wos','ok_wos','noerp','check','boxes','exp_kg','act_kg','act_all','rej_kg','proc_kg'].forEach(k=>t[k]+=num(r[k])));return sh.length>1?sh.concat([t]):sh;}
+function shiftRows(d){const K=['wos','ok_wos','noerp','check','boxes','exp_kg','act_kg','act_all','rej_kg','proc_kg'],m={},t={d:'',shift:'Total'};K.forEach(k=>t[k]=0);
+ /* cumulative per shift over the selected dates (Mukesh 14-12) */
+ (d.shifts||[]).forEach(r=>{const g=m[r.shift]||(m[r.shift]={shift:r.shift,days:0});g.days++;K.forEach(k=>{g[k]=num(g[k])+num(r[k]);t[k]+=num(r[k]);});});
+ const sh=['Day','Night','?'].filter(x=>m[x]).map(x=>m[x]);return sh.length>1?sh.concat([t]):sh;}
 function shiftHtml(d){const rows=shiftRows(d);if(!rows.length)return '';
- return `<div class="pl-wrap pl-shift"><table class="pl-t"><thead><tr><th>Production date</th><th>Shift</th><th class="n">Job cards</th><th class="n">Boxes</th><th class="n">Planned paper (BOM) t</th><th class="n">Actual paper t</th><th class="n">Waste t</th><th class="n">Waste %</th><th class="n">Not counted</th></tr></thead><tbody>
- ${rows.map(r=>{const w=num(r.act_kg)-num(r.exp_kg);return `<tr class="${r.shift==='Total'?'r-tot':''}"><td>${esc(dmy(r.d))}</td><td><b>${esc(r.shift==='?'?'Time missing':r.shift)}</b></td><td class="n">${fmt(r.wos)}<small>${fmt(r.ok_wos)} counted</small></td><td class="n">${fmt(r.boxes)}</td><td class="n">${ton(r.exp_kg)}</td><td class="n">${ton(r.act_kg)}</td><td class="n ${vcls(w)}"><b>${w>0?'+':''}${ton(w)}</b></td><td class="n ${vcls(w)}"><b>${pct(w,r.exp_kg)}</b></td><td class="n"><small>${fmt(r.check)} check data · ${fmt(r.noerp)} no ERP paper<br>all jobs actual ${ton(r.act_all)} t</small></td></tr>`;}).join('')}
+ return `<div class="pl-wrap pl-shift"><table class="pl-t"><thead><tr><th>Shift (all selected dates)</th><th class="n">Job cards</th><th class="n">Boxes</th><th class="n">Planned paper (BOM) t</th><th class="n">Actual paper t</th><th class="n">Waste t</th><th class="n">Waste %</th><th class="n">Not counted</th></tr></thead><tbody>
+ ${rows.map(r=>{const w=num(r.act_kg)-num(r.exp_kg);const isT=r.shift==='Total',op=S.sh===r.shift;return `<tr class="${isT?'r-tot':'pl-row'}${op?' on':''}"${isT?'':` data-plsh="${esc(r.shift)}" title="Tap to show only this shift's job cards"`}><td><b>${esc(r.shift==='?'?'Time missing':r.shift)}</b></td><td class="n">${fmt(r.wos)}<small>${fmt(r.ok_wos)} counted</small></td><td class="n">${fmt(r.boxes)}</td><td class="n">${ton(r.exp_kg)}</td><td class="n">${ton(r.act_kg)}</td><td class="n ${vcls(w)}"><b>${w>0?'+':''}${ton(w)}</b></td><td class="n ${vcls(w)}"><b>${pct(w,r.exp_kg)}</b></td><td class="n"><small>${fmt(r.check)} check data · ${fmt(r.noerp)} no ERP paper<br>all jobs actual ${ton(r.act_all)} t</small></td></tr>`;}).join('')}
  </tbody></table></div>
- <p class="pl-note">Day shift 07:50 AM – 6:30 PM, Night shift 6:30 PM – 5:30 AM (night after 12 midnight counts in the previous production date). Planned / Actual / Waste use only counted job cards (BOM + production + ERP paper, no data problem). Waste = Actual − Planned.</p>`;}
+ <p class="pl-note"><b>Tap Day or Night</b> to show only that shift's job cards below (tap again for both). Day shift 07:50 AM – 6:30 PM, Night shift 6:30 PM – 5:30 AM (night after 12 midnight counts in the previous production date). Planned / Actual / Waste use only counted job cards (BOM + production + ERP paper, no data problem). Waste = Actual − Planned.</p>`;}
 
 function html(){const d=S.data;
- const head=`<div class="pl-top"><h2>Paper P&amp;L — job card wise (paper only)</h2></div>`;
+ const head=`<div class="pl-top"><h2>Paper P&amp;L — job card wise (paper only)</h2><div class="pl-note"><b>Production date: ${esc(S.from===S.to?dmy(S.from):dmy(S.from)+' to '+dmy(S.to))}</b>${S.sh!=='all'?' · '+esc(S.sh)+' shift':''}${S.busy?' · loading…':''}</div></div>`;
  if(!d)return head+`<div class="pl-card">${S.busy?'Loading…':esc(S.err||'Loading…')}</div>`;
  const s=d.summary||{},v=num(s.act_kg)-num(s.exp_kg);
  const kpi=`<div class="pl-kpis">
@@ -53,17 +89,18 @@ function html(){const d=S.data;
   <div class="pl-k ${v>0?'red':'grn'}"><small>Waste (actual − planned)</small><b>${v>0?'+':''}${ton(v)} t</b><span>${pct(v,s.exp_kg)} of expected</span></div>
   <div class="pl-k"><small>Split of extra paper</small><span>Rejection <b class="pl-in">${ton(s.rej_kg)} t</b></span><span>GSM change <b class="pl-in">${num(s.gsm_kg)>0?'+':''}${ton(s.gsm_kg)} t</b></span><span>Process waste <b class="pl-in">${ton(s.proc_kg)} t (${pct(s.proc_kg,s.exp_kg)})</b></span></div></div>
   <div class="pl-chips">${[['ok','All good data',s.ok_wos],['GOOD','Good',s.good],['WATCH','Watch',s.watch],['HIGH WASTE','High waste',s.high],['CHECK DATA','Check data',s.check],['NO BOM','No BOM',s.nobom],['NO ERP PAPER','No paper in ERP',s.noerp],['all','All',s.wos]].map(([k,l,n])=>`<button type="button" data-plst="${esc(k)}" class="${S.st===k?'on':''}">${l} <b>${fmt(n)}</b></button>`).join('')}</div>`;
- const tabs=`<div class="pl-tabs">${[['jobs','Job cards'],['gsm','Same vs other GSM'],['mill','Mill wise']].map(([k,l])=>`<button type="button" data-plt="${k}" class="${S.tab===k?'on':''}">${l}</button>`).join('')}</div>`;
- const bar=`<div class="pl-bar"><label>Production date from<input type="date" id="plFrom" value="${esc(S.from)}"></label><label>to<input type="date" id="plTo" value="${esc(S.to)}"></label><button type="button" id="plLoad" class="pl-btn">${S.busy?'…':'⟳ Load'}</button><button type="button" id="plXls" class="pl-btn">⬇ Excel</button><button type="button" id="plPdf" class="pl-btn">⬇ PDF</button><label>Daily A4 PDF — production date<input type="date" id="plDay" value="${esc(S.day)}"></label><button type="button" id="plDayPdf" class="pl-btn pl-main">⬇ Daily A4 PDF</button>${S.tab==='jobs'?`<label>Shift<select id="plSh">${['all','Day','Night'].map(v=>`<option value="${v}"${S.sh===v?' selected':''}>${v==='all'?'Both shifts':v}</option>`).join('')}</select></label><input id="plQ" class="pl-q" placeholder="Search WO, customer, item…" value="${esc(S.q)}">`:''}</div>`;
+ const tabs=`<div class="pl-tabs">${[['own','Owner report'],['jobs','Job cards'],['gsm','Same vs other GSM'],['mill','Mill wise']].map(([k,l])=>`<button type="button" data-plt="${k}" class="${S.tab===k?'on':''}">${l}</button>`).join('')}</div>`;
+ const bar=`<div class="pl-bar"><label>Production date from<input type="date" id="plFrom" value="${esc(S.from)}"></label><label>to<input type="date" id="plTo" value="${esc(S.to)}"></label><button type="button" id="plLoad" class="pl-btn">${S.busy?'…':'⟳ Load'}</button><button type="button" id="plXls" class="pl-btn">⬇ Excel</button><button type="button" id="plPdf" class="pl-btn">⬇ PDF</button><label>Daily A4 PDF — production date<input type="date" id="plDay" value="${esc(S.day)}"></label><button type="button" id="plDayPdf" class="pl-btn pl-main">⬇ Daily A4 PDF</button>${S.tab==='jobs'||S.tab==='own'?`<label>Shift<select id="plSh">${['all','Day','Night'].map(v=>`<option value="${v}"${S.sh===v?' selected':''}>${v==='all'?'Both shifts':v}</option>`).join('')}</select></label><input id="plQ" class="pl-q" placeholder="Search WO, customer, item…" value="${esc(S.q)}">`:''}</div>`;
  let body='';
  if(S.tab==='jobs'){const js=jobsList();
   body=`<p class="pl-note">Expected = ERP BOM paper (kg per box, all plies) × corrugation Production Qty. Actual = ERP reel-wise paper consumption of that job card. <b>Rejection</b> = BOM kg × corrugation Rej Qty. <b>GSM change</b> = extra/less paper because a different GSM than BOM was used. <b>Process waste</b> = the rest (setup, splice, trim, bit reel not returned). <b>Date</b> = Production Date of the corrugation entry; every corrugation production entry is listed. <b>No paper in ERP</b> = produced but no reel consumption saved in ERP yet. <b>Check data</b> = actual is more than 1.5× or less than 0.85× of expected — usually full reels booked with balance 0, or one reel booked on another job. Tap a job card for ply and reel detail.</p>
-  <div class="pl-wrap"><table class="pl-t"><thead><tr><th>Date</th><th>WO</th><th>Customer / item</th><th class="n">Boxes</th><th class="n">Planned kg</th><th class="n">Actual kg</th><th class="n">Waste kg</th><th class="n">Rejection</th><th class="n">GSM change</th><th class="n">Process waste</th><th>GSM used</th><th>Status</th></tr></thead><tbody>
-  ${js.map(j=>`<tr class="pl-row${S.open===j.wo?' on':''}" data-plwo="${esc(j.wo)}"><td>${esc(dmy(j.d))}<small>${esc(j.shift||'')} ${esc(j.start_time||'')}</small></td><td><b>${esc(j.wo)}</b><small>${fmt(j.reels)} reels${num(j.full0)?' · '+fmt(j.full0)+' full':''}</small></td><td>${esc(j.customer)}<small>${esc(j.model||j.item)}</small></td><td class="n">${fmt(j.prod)}<small>rej ${fmt(j.rej)}</small></td>
+  <div class="pl-wrap"><table class="pl-t"><thead><tr><th>Production date</th><th>Work order</th><th>Customer</th><th>Item</th><th class="n">Boxes</th><th class="n">Planned kg</th><th class="n">Actual kg</th><th class="n">Waste kg</th><th class="n">Rejection</th><th class="n">GSM change</th><th class="n">Process waste</th><th>GSM used</th><th>Status</th></tr></thead><tbody>
+  ${js.map(j=>`<tr class="pl-row${S.open===j.wo?' on':''}" data-plwo="${esc(j.wo)}"><td>${esc(dmy(j.d))}<small>${esc(j.shift||'')} ${esc(j.start_time||'')}</small></td><td><b>${esc(j.wo)}</b><small>${fmt(j.reels)} reels${num(j.full0)?' · '+fmt(j.full0)+' full':''}</small></td><td>${esc(j.customer)}</td><td>${esc(j.model||j.item)}<small>${esc(j.model&&j.item?j.item:'')}</small></td><td class="n">${fmt(j.prod)}<small>rej ${fmt(j.rej)}</small></td>
    <td class="n">${j.exp_kg==null?'—':fmt(j.exp_kg)}</td><td class="n">${j.act_kg==null?'—':fmt(j.act_kg)}</td><td class="n ${vcls(j.var_kg)}">${j.var_kg==null?'—':sgn(j.var_kg)}<small>${j.var_pct==null?'':(num(j.var_pct)>0?'+':'')+j.var_pct+'%'}</small></td>
    <td class="n">${j.rej_kg==null?'—':fmt(j.rej_kg)}</td><td class="n">${j.gsm_kg==null||!num(j.gsm_kg)?'—':sgn(j.gsm_kg)}</td><td class="n ${vcls(j.proc_kg)}">${j.proc_kg==null?'—':sgn(j.proc_kg)}</td>
-   <td><small>${esc((j.gsm_change||'Same as BOM').split(', ').map(x=>GT[x]||x).join(', '))}</small></td><td>${stTag(j.status)}</td></tr>${S.open===j.wo?`<tr class="pl-drow"><td colspan="12">${detailHtml(j.wo)}</td></tr>`:''}`).join('')||'<tr><td colspan="12" class="pl-empty">No job cards for this filter.</td></tr>'}
+   <td><small>${esc((j.gsm_change||'Same as BOM').split(', ').map(x=>GT[x]||x).join(', '))}</small></td><td>${stTag(j.status)}</td></tr>${S.open===j.wo?`<tr class="pl-drow"><td colspan="13">${detailHtml(j.wo)}</td></tr>`:''}`).join('')||'<tr><td colspan="13" class="pl-empty">No job cards for this filter.</td></tr>'}
   </tbody></table></div>`;
+ }else if(S.tab==='own'){body=ownHtml();
  }else if(S.tab==='gsm'){const g=d.gsm||[];
   body=`<p class="pl-note">Each ply of each job card (good-data jobs only) grouped by the GSM actually used vs BOM. <b>Process waste %</b> = paper lost in running (after removing rejection and the GSM difference) — lower is better. If "Higher GSM" or "Lower GSM" has a lower process waste % than "Same GSM", that substitution ran well on the machine; the "GSM change" column shows how much paper weight it added (+) or saved (−).</p>
   <div class="pl-wrap"><table class="pl-t"><thead><tr><th>GSM used</th><th class="n">Job cards</th><th class="n">Plies</th><th class="n">Expected kg</th><th class="n">Actual kg</th><th class="n">Total extra</th><th class="n">GSM change kg</th><th class="n">Rejection kg</th><th class="n">Process waste kg</th><th class="n">Process waste %</th></tr></thead><tbody>
@@ -78,6 +115,9 @@ function html(){const d=S.data;
  return head+kpi+shiftHtml(d)+tabs+bar+body;}
 
 function tableData(){const d=S.data;if(!d)return null;
+ if(S.tab==='own'){const rows=[],flag=[];ownGroups().forEach(c=>c.items.forEach(i=>i.jobs.slice().sort((a,b)=>OKS.includes(a.status)-OKS.includes(b.status)).forEach(j=>{const ok=OKS.includes(j.status);
+   rows.push([ok?'OK':'Needs attention',c.name,i.name,dmy(j.d),j.shift||'',j.wo,fmt(j.prod),j.exp_kg==null?'':fmt(j.exp_kg),j.act_kg==null?'':fmt(j.act_kg),j.var_kg==null?'':sgn(j.var_kg),j.var_pct??'',gsmTxt(j),millTxt(j),(ST[j.status]||[j.status])[0],ok?'':why(j),itemNote(i).replace(/<[^>]+>/g,'')]);flag.push(ok?'':'red');})));
+  return {title:'Owner report',head:['Section','Customer','Item','Production date','Shift','WO','Boxes','Planned kg','Actual kg','Waste kg','Waste %','GSM used','Mill (process waste %)','Status','Reason','Item: GSM / best mill'],rows,flag};}
  if(S.tab==='jobs'){const js=jobsList();return {title:'Job cards',head:['Date','Shift','Start','WO','Customer','Item','Boxes','Rej qty','Planned kg','Actual kg','Waste kg','Waste %','Rejection kg','GSM change kg','Process waste kg','GSM used','Reels','Full-balance-0 reels','Status'],
   rows:js.map(j=>[dmy(j.d),j.shift||'',j.start_time||'',j.wo,j.customer,j.model||j.item,fmt(j.prod),fmt(j.rej),j.exp_kg==null?'':fmt(j.exp_kg),j.act_kg==null?'':fmt(j.act_kg),j.var_kg==null?'':fmt(j.var_kg),j.var_pct??'',j.rej_kg==null?'':fmt(j.rej_kg),j.gsm_kg==null?'':fmt(j.gsm_kg),j.proc_kg==null?'':fmt(j.proc_kg),(j.gsm_change||'Same as BOM'),fmt(j.reels),fmt(j.full0),(ST[j.status]||[j.status])[0]]),flag:js.map(j=>['HIGH WASTE','CHECK DATA'].includes(j.status)?'red':'')};}
  if(S.tab==='gsm')return {title:'Same vs other GSM',head:['GSM used','Job cards','Plies','Expected kg','Actual kg','Total extra kg','Extra %','GSM change kg','Rejection kg','Process waste kg','Process waste %'],
@@ -153,9 +193,9 @@ async function dailyPdf(btn){const day=S.day||S.to;if(!day)return;if(btn){btn.di
   doc.save('Paper_PL_Daily_'+day+'.pdf');}
  catch(e){alert(e.message);}finally{if(btn){btn.disabled=false;btn.textContent='⬇ Daily A4 PDF';}}}
 
-async function load(){if(S.busy)return;S.busy=true;S.err='';draw();
- try{S.data=await rpc('job_paper_pl',{p_from:S.from,p_to:S.to});S.from=S.data.from;S.to=S.data.to;S.det={};S.open='';}
- catch(e){S.err=e.message;}finally{S.busy=false;draw();}}
+async function load(){if(S.busy){S.again=true;return;}S.busy=true;S.again=false;S.err='';draw();const f=S.from,t=S.to;
+ try{const d=await rpc('job_paper_pl',{p_from:f,p_to:t});if(S.from===f&&S.to===t){S.data=d;S.from=d.from;S.to=d.to;S.det={};S.open='';}else S.again=true;}
+ catch(e){S.err=e.message;}finally{S.busy=false;draw();if(S.again)load();}}
 async function openJob(wo){if(S.open===wo){S.open='';draw();return;}S.open=wo;if(S.det[wo]){draw();return;}S.detBusy=wo;draw();
  try{S.det[wo]=await rpc('job_paper_pl',{p_wo:wo});}catch(e){S.det[wo]={err:e.message};}finally{S.detBusy='';draw();}}
 
@@ -165,14 +205,18 @@ function draw(){const r=S.root;if(!r||!r.isConnected)return;r.innerHTML=html();c
  if($('#plSh'))$('#plSh').onchange=e=>{S.sh=e.target.value;draw();};if($('#plQ'))$('#plQ').oninput=e=>{S.q=e.target.value;const pos=e.target.selectionStart;draw();const s=r.querySelector('#plQ');if(s){s.focus();s.setSelectionRange(pos,pos);}};
  r.querySelectorAll('[data-plt]').forEach(b=>b.onclick=()=>{S.tab=b.dataset.plt;draw();});
  r.querySelectorAll('[data-plst]').forEach(b=>b.onclick=()=>{S.st=b.dataset.plst;S.tab='jobs';draw();});
+ r.querySelectorAll('[data-plsh]').forEach(b=>b.onclick=()=>{S.sh=S.sh===b.dataset.plsh?'all':b.dataset.plsh;if(S.tab!=='own')S.tab='jobs';draw();});
  r.querySelectorAll('[data-plwo]').forEach(b=>b.onclick=()=>openJob(b.dataset.plwo));}
 
-export function mountPaperPL(el){if(!el)return;S.root=el;el.classList.add('pl-root');
+export function mountPaperPL(el,o){if(!el)return;S.root=el;el.classList.add('pl-root');o=o||{};
  if(!document.getElementById('plCss')){const s=document.createElement('style');s.id='plCss';s.textContent=CSS;document.head.appendChild(s);}
- if(!S.to){const t=new Date();S.to=iso(new Date(t.getTime()-864e5));S.from=iso(new Date(t.getTime()-30*864e5));S.day=S.to;S.st='ok';}
- draw();if(!S.data)load();}
+ if(!S.to){const t=new Date();S.to=iso(new Date(t.getTime()-864e5));S.from=iso(new Date(t.getTime()-30*864e5));S.day=S.to;S.st='all';}
+ /* Follow the portal's top From / To / Shift filter (Mukesh 14-12: 12-12 selected but 30 days shown) */
+ let chg=false;if(o.from&&o.to){const f=o.from<=o.to?o.from:o.to,t=o.from<=o.to?o.to:o.from;if(f!==S.from||t!==S.to){S.from=f;S.to=t;S.day=t;chg=true;}}
+ if(o.shift){const sh=['Day','Night'].includes(o.shift)?o.shift:'all';if(sh!==S.sh)S.sh=sh;}
+ draw();if(!S.data||chg)load();}
 
-const CSS=`.pl-root{max-width:1500px}
+const CSS=`.pl-root{max-width:1500px}.pl-sec{margin:18px 0 8px;font-size:18px;padding:8px 12px;border-radius:8px}.pl-sec.bad{background:#fdecea;color:#b71c1c}.pl-sec.ok{background:#e8f5e9;color:#1b5e20}.pl-cust{margin:10px 0 16px}.pl-cust h3{margin:6px 0;font-size:16px}.pl-cust h3 small{font-weight:400;color:#607d8b;font-size:12px;margin-left:6px}.pl-item{margin:6px 0 10px 10px}.pl-inote{font-size:12px;color:#37474f;margin:2px 0 4px}.r-bad td{background:#fff1f0}.r-att td{background:#fffaf0}
 .pl-top{display:flex;align-items:center;gap:12px;margin-bottom:12px}.pl-top h2{margin:0;font-size:20px}
 .pl-root .pl-btn,.pl-root .pl-tabs button,.pl-root .pl-chips button{border:1px solid #d5dde5;background:#fff;color:#1f2d3a;border-radius:10px;padding:8px 12px;font-weight:600;cursor:pointer}
 .pl-root .pl-tabs button.on{background:#1f4e78;color:#fff;border-color:#1f4e78}.pl-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
