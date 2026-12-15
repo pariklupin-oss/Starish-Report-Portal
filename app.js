@@ -751,7 +751,7 @@ const paperChips=(key,label,opts,cur)=>`<div class="paper-chips" style="display:
 const paperKg=v=>reelNum(v).toLocaleString('en-IN',{maximumFractionDigits:1});
 const paperDate=v=>v?String(v).slice(0,10).split('-').reverse().join('-'):'';
 function paperHtml(){if(paperView==='Paper P&L'&&!canViewAlt())paperView='Jobs';
- if(paperView==='Paper P&L'){setTimeout(()=>{const el=document.getElementById('plPortal');if(el&&!el.dataset.on){el.dataset.on='1';import('./paperpl.js?v=4').then(m=>m.mountPaperPL(el,{from:($('#from')||{}).value,to:($('#to')||{}).value,shift:($('#shift')||{}).value})).catch(e=>{el.innerHTML='<div class="card">'+esc(e.message)+'</div>';});}},0);
+ if(paperView==='Paper P&L'){setTimeout(()=>{const el=document.getElementById('plPortal');if(el&&!el.dataset.on){el.dataset.on='1';import('./paperpl.js?v=5').then(m=>m.mountPaperPL(el,{from:($('#from')||{}).value,to:($('#to')||{}).value,shift:($('#shift')||{}).value})).catch(e=>{el.innerHTML='<div class="card">'+esc(e.message)+'</div>';});}},0);
   return `<div class="toolbar"><label>View<select id="paperView">${option(PAPER_VIEWS(),paperView)}</select></label></div><div id="plPortal"></div>`;}
  if(paperKey!==paperRange().join('|')&&!paperBusy){setTimeout(loadPaper,0);return '<div class="card">Loading Job Paper Status…</div>';}
  if(paperErr)return `<div class="card">Job Paper Status could not load: ${esc(paperErr)} <button type="button" id="paperRetry">Try again</button></div>`;
