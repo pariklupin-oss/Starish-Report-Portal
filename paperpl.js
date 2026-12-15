@@ -14,7 +14,7 @@ const dmy=s=>s?String(s).slice(0,10).split('-').reverse().join('-'):'';
 const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
 async function rpc(fn,body){const r=await fetch(URL_+fn,{method:'POST',headers:{apikey:KEY_,Authorization:'Bearer '+KEY_,'Content-Type':'application/json'},body:JSON.stringify(body)});const t=await r.text();let j=null;try{j=t?JSON.parse(t):null}catch{}if(!r.ok)throw Error((j&&(j.message||j.hint))||('Server error '+r.status));return j;}
 
-const S={root:null,data:null,busy:false,err:'',from:'',to:'',tab:'own',q:'',st:'all',open:'',det:{},detBusy:'',day:'',sh:'all'};
+const S={root:null,data:null,busy:false,err:'',from:'',to:'',tab:'sum',q:'',st:'all',open:'',det:{},detBusy:'',day:'',sh:'all'};
 const ST={'MERGED':['Merged run (paper on main job)','pl-merge'],'GOOD':['Good (up to 3% extra)','pl-good'],'WATCH':['Watch (3-8%)','pl-watch'],'HIGH WASTE':['High waste (>8%)','pl-high'],'CHECK DATA':['Check data','pl-check'],'NO BOM':['No BOM','pl-grey'],'NO PRODUCTION':['No production qty','pl-grey'],'NO ERP PAPER':['No paper in ERP','pl-noerp'],'NOT RUN':['Not run','pl-grey']};
 const stTag=s=>{const x=ST[s]||[s,'pl-grey'];return `<span class="pl-st ${x[1]}">${esc(x[0])}</span>`;};
 const GT={'SAME GSM':'Same GSM as BOM','HIGHER GSM':'Higher GSM than BOM','LOWER GSM':'Lower GSM than BOM','NOT IN BOM':'Ply not in BOM','NOT USED':'BOM ply not booked'};
@@ -98,7 +98,7 @@ function html(){const d=S.data;
   <div class="pl-k ${v>0?'red':'grn'}"><small>Waste (actual − planned)</small><b>${v>0?'+':''}${ton(v)} t</b><span>${pct(v,s.exp_kg)} of expected</span></div>
   <div class="pl-k"><small>Split of extra paper</small><span>Rejection <b class="pl-in">${ton(s.rej_kg)} t</b></span><span>GSM change <b class="pl-in">${num(s.gsm_kg)>0?'+':''}${ton(s.gsm_kg)} t</b></span><span>Process waste <b class="pl-in">${ton(s.proc_kg)} t (${pct(s.proc_kg,s.exp_kg)})</b></span></div></div>
   <div class="pl-chips">${[['ok','All good data',s.ok_wos],['GOOD','Good',s.good],['WATCH','Watch',s.watch],['HIGH WASTE','High waste',s.high],['CHECK DATA','Check data',s.check],['NO BOM','No BOM',s.nobom],['MERGED','Merged run',s.merged],['NO ERP PAPER','No paper in ERP',s.noerp],['all','All',s.wos]].map(([k,l,n])=>`<button type="button" data-plst="${esc(k)}" class="${S.st===k?'on':''}">${l} <b>${fmt(n)}</b></button>`).join('')}</div>`;
- const tabs=`<div class="pl-tabs">${[['own','Owner report'],['jobs','Job cards'],['gsm','Same vs other GSM'],['mill','Mill wise']].map(([k,l])=>`<button type="button" data-plt="${k}" class="${S.tab===k?'on':''}">${l}</button>`).join('')}</div>`;
+ const tabs=`<div class="pl-tabs">${[['sum','Owner summary'],['own','Owner report'],['jobs','Job cards'],['gsm','Same vs other GSM'],['mill','Mill wise']].map(([k,l])=>`<button type="button" data-plt="${k}" class="${S.tab===k?'on':''}">${l}</button>`).join('')}</div>`;
  const bar=`<div class="pl-bar"><label>Production date from<input type="date" id="plFrom" value="${esc(S.from)}"></label><label>to<input type="date" id="plTo" value="${esc(S.to)}"></label><button type="button" id="plLoad" class="pl-btn">${S.busy?'…':'⟳ Load'}</button><button type="button" id="plXls" class="pl-btn">⬇ Excel</button><button type="button" id="plPdf" class="pl-btn">⬇ PDF</button><label>Daily A4 PDF — production date<input type="date" id="plDay" value="${esc(S.day)}"></label><button type="button" id="plDayPdf" class="pl-btn pl-main">⬇ Daily A4 PDF</button>${S.tab==='jobs'||S.tab==='own'?`<label>Shift<select id="plSh">${['all','Day','Night'].map(v=>`<option value="${v}"${S.sh===v?' selected':''}>${v==='all'?'Both shifts':v}</option>`).join('')}</select></label><input id="plQ" class="pl-q" placeholder="Search WO, customer, item…" value="${esc(S.q)}">`:''}</div>`;
  let body='';
  if(S.tab==='jobs'){const js=jobsList();
@@ -109,6 +109,7 @@ function html(){const d=S.data;
    <td class="n">${j.rej_kg==null?'—':fmt(j.rej_kg)}</td><td class="n">${j.gsm_kg==null||!num(j.gsm_kg)?'—':sgn(j.gsm_kg)}</td><td class="n ${vcls(j.proc_kg)}">${j.proc_kg==null?'—':sgn(j.proc_kg)}</td>
    <td><small>${esc((j.gsm_change||'Same as BOM').split(', ').map(x=>GT[x]||x).join(', '))}</small></td><td>${stTag(j.status)}</td></tr>${S.open===j.wo?`<tr class="pl-drow"><td colspan="15">${detailHtml(j.wo)}</td></tr>`:''}`).join('')||'<tr><td colspan="15" class="pl-empty">No job cards for this filter.</td></tr>'}
   </tbody></table></div>`;
+ }else if(S.tab==='sum'){body=sumHtml();
  }else if(S.tab==='own'){body=ownHtml();
  }else if(S.tab==='gsm'){const g=d.gsm||[];
   body=`<p class="pl-note">Each ply of each job card (good-data jobs only) grouped by the GSM actually used vs BOM. <b>Process waste %</b> = paper lost in running (after removing rejection and the GSM difference) — lower is better. If "Higher GSM" or "Lower GSM" has a lower process waste % than "Same GSM", that substitution ran well on the machine; the "GSM change" column shows how much paper weight it added (+) or saved (−).</p>
@@ -134,14 +135,14 @@ function tableData(){const d=S.data;if(!d)return null;
  return {title:'Mill wise',head:['Mill / supplier','Job cards','Plies','Plies only this mill','Reels','Paper used kg','Process waste kg','Process waste %','Median %','Variation +/-%','Best %','Worst %'],
   rows:(d.mills||[]).map(r=>[r.supplier,fmt(r.wos),fmt(r.plies),fmt(r.plies_only),fmt(r.reels),fmt(r.kg),fmt(r.proc_kg),r.proc_pct,r.median??'',r.spread??'',r.best??'',r.worst??'']),flag:(d.mills||[]).map(r=>num(r.plies)<10?'grey':'')};}
 
-function xls(){const t=tableData();if(!t)return;
+function xls(){const tb=S.tab;if(tb==='sum')S.tab='own';const t=tableData();S.tab=tb;if(!t)return;
  const body='<tr>'+t.head.map(h=>`<th>${esc(h)}</th>`).join('')+'</tr>'+t.rows.map((r,i)=>`<tr${t.flag[i]==='red'?' style="color:#c00;font-weight:bold"':''}>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('');
  const blob=new Blob(['﻿<html><head><meta charset="utf-8"></head><body><table border="1">'+body+'</table></body></html>'],{type:'application/vnd.ms-excel'});
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='Paper_PL_'+t.title.replace(/\W+/g,'_')+'_'+S.from+'_to_'+S.to+'.xls';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
 
 const asc=v=>String(v??'').replace(/[≤]/g,'<=').replace(/[–—]/g,'-').replace(/[^\x00-\x7F]/g,'');
 const loadJs=src=>new Promise((res,rej)=>{if(document.querySelector('script[src="'+src+'"]'))return res();const s=document.createElement('script');s.src=src;s.onload=()=>res();s.onerror=()=>rej(Error('PDF library could not load. Check internet and try again.'));document.head.appendChild(s);});
-async function pdf(btn){const t=tableData();if(!t)return;if(btn){btn.disabled=true;btn.textContent='…';}
+async function pdf(btn){if(S.tab==='sum')return sumPdf(btn);const t=tableData();if(!t)return;if(btn){btn.disabled=true;btn.textContent='…';}
  try{if(!(window.jspdf&&window.jspdf.jsPDF))await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
   if(!(window.jspdf.jsPDF.API&&window.jspdf.jsPDF.API.autoTable))await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
   const doc=new window.jspdf.jsPDF({orientation:'landscape',unit:'pt',format:'a4'}),W=doc.internal.pageSize.getWidth(),s=S.data.summary||{};
@@ -155,6 +156,80 @@ async function pdf(btn){const t=tableData();if(!t)return;if(btn){btn.disabled=tr
  catch(e){alert(e.message);}finally{if(btn){btn.disabled=false;btn.textContent='⬇ PDF';}}}
 
 /* Daily A4 PDF (Mukesh 14-12-2026): one production day (shift date) -> A4 portrait: summary, job card list, ply detail per job, GSM + mill summary. */
+/* Owner summary (Mukesh 15-12): one page, plain words — is paper waste OK, Day vs Night, where it goes, who/what to look at. */
+const CNTS=['GOOD','WATCH','HIGH WASTE'];
+function sumData(){const d=S.data;if(!d)return null;const s=d.summary||{},jobs=d.jobs||[],cj=jobs.filter(j=>CNTS.includes(j.status));
+ const exp=num(s.exp_kg),act=num(s.act_kg),w=act-exp,wp=exp?100*w/exp:0;
+ const verdict=wp<=3?['GOOD','Paper use is under control']:wp<=6?['WATCH','Paper waste is a little high']:['HIGH','Paper waste is too high'];
+ const sh={};(d.shifts||[]).forEach(r=>{const k=r.shift==='?'?'Time missing':r.shift,x=sh[k]||(sh[k]={shift:k,jobs:0,exp:0,act:0,boxes:0});x.jobs+=num(r.ok_wos);x.exp+=num(r.exp_kg);x.act+=num(r.act_kg);x.boxes+=num(r.boxes);});
+ const shifts=['Day','Night'].filter(k=>sh[k]).map(k=>({...sh[k],wp:sh[k].exp?100*(sh[k].act-sh[k].exp)/sh[k].exp:null}));
+ const dy={};(d.shifts||[]).forEach(r=>{const x=dy[r.d]||(dy[r.d]={d:r.d,exp:0,act:0});x.exp+=num(r.exp_kg);x.act+=num(r.act_kg);});
+ const days=Object.values(dy).sort((a,b)=>a.d<b.d?-1:1).map(x=>({...x,wp:x.exp?100*(x.act-x.exp)/x.exp:null}));
+ const cu={};cj.forEach(j=>{const k=cgk(j.customer),x=cu[k]||(cu[k]={name:cnm(j.customer),jobs:0,exp:0,act:0});x.jobs++;x.exp+=num(j.exp_kg);x.act+=num(j.act_kg);if(cnm(j.customer).length<x.name.length)x.name=cnm(j.customer);});
+ const custs=Object.values(cu).map(x=>({...x,w:x.act-x.exp,wp:x.exp?100*(x.act-x.exp)/x.exp:0})).filter(x=>x.w>0).sort((a,b)=>b.w-a.w).slice(0,5);
+ const topJobs=cj.filter(j=>num(j.var_kg)>0).sort((a,b)=>num(b.var_kg)-num(a.var_kg)).slice(0,5);
+ const mills=(d.mills||[]).filter(m=>num(m.plies)>=10&&m.supplier!=='Unknown').sort((a,b)=>num(a.proc_pct)-num(b.proc_pct));
+ const g={};(d.gsm||[]).forEach(r=>g[r.tag]=r);
+ const notChecked={nobom:num(s.nobom),check:num(s.check),noerp:num(s.noerp),merged:num(s.merged)};
+ return {s,exp,act,w,wp,verdict,shifts,days,custs,topJobs,mills,g,notChecked,counted:cj.length,total:jobs.length};}
+function sumLines(x){const L=[];const t=v=>(num(v)/1000).toFixed(1)+' t';
+ L.push(`${x.counted} job cards checked: planned ${t(x.exp)}, actually used ${t(x.act)} — ${x.w>=0?'extra':'saved'} ${t(Math.abs(x.w))} (${x.wp.toFixed(1)}%).`);
+ const ex=Math.max(x.w,0);if(ex>0){const r=num(x.s.rej_kg),gk=num(x.s.gsm_kg),pr=num(x.s.proc_kg);L.push(`Where the extra went: running/setup waste ${t(pr)}, rejected boxes ${t(r)}${Math.abs(gk)>=100?', '+(gk>0?'heavier':'lighter')+' GSM used '+t(Math.abs(gk)):''}.`);}
+ const D=x.shifts.find(s=>s.shift==='Day'),N=x.shifts.find(s=>s.shift==='Night');
+ if(D&&N&&D.wp!=null&&N.wp!=null)L.push(Math.abs(D.wp-N.wp)<1?`Day and Night shift are about the same (${D.wp.toFixed(1)}% vs ${N.wp.toFixed(1)}%).`:`${D.wp>N.wp?'Day':'Night'} shift wastes more: Day ${D.wp.toFixed(1)}%, Night ${N.wp.toFixed(1)}%.`);
+ if(x.mills.length>1){const b=x.mills[0],w=x.mills[x.mills.length-1];L.push(`Best paper on the machine: ${mshort(b.supplier)} (${b.proc_pct}% loss). Most loss: ${mshort(w.supplier)} (${w.proc_pct}%).`);}
+ const sg=x.g['SAME GSM'],hg=x.g['HIGHER GSM'],lg=x.g['LOWER GSM'];
+ if(sg&&(hg||lg)){const o=[hg?`higher GSM ${hg.proc_pct}%`:'',lg?`lower GSM ${lg.proc_pct}%`:''].filter(Boolean).join(', ');L.push(`Running loss with BOM GSM ${sg.proc_pct}% vs ${o}.`+(hg&&num(hg.proc_pct)>num(sg.proc_pct)+1?' Changing to higher GSM costs extra paper.':''));}
+ return L;}
+function sumActions(x){const A=[];if(x.topJobs[0])A.push(`Ask about job ${x.topJobs[0].wo.replace(/^\d+\/\d+\//,'')} (${cnm(x.topJobs[0].customer)}): ${fmt(x.topJobs[0].var_kg)} kg extra.`);
+ if(x.custs[0])A.push(`Most extra paper for customer ${x.custs[0].name}: ${(x.custs[0].w/1000).toFixed(1)} t (${x.custs[0].wp.toFixed(1)}%).`);
+ if(x.notChecked.check)A.push(`${x.notChecked.check} job cards have wrong reel booking (paper far from BOM) — store/ERP to correct.`);
+ if(x.notChecked.noerp)A.push(`${x.notChecked.noerp} job cards produced but no paper booked in ERP.`);
+ if(x.notChecked.nobom)A.push(`${x.notChecked.nobom} job cards have no BOM paper in the system, so they cannot be checked.`);return A;}
+const VC={GOOD:'#1b5e20',WATCH:'#e65100',HIGH:'#b71c1c'};
+function sumHtml(){const x=sumData();if(!x)return '';const mx=Math.max(8,...x.days.map(d=>Math.abs(num(d.wp))));
+ const bar=v=>v==null?'':`<span class="sb ${v>6?'b-h':v>3?'b-w':'b-g'}" style="width:${Math.min(100,Math.abs(v)/mx*100)}%"></span>`;
+ return `<div class="pl-sum"><div class="pl-verd" style="border-color:${VC[x.verdict[0]]}"><b style="color:${VC[x.verdict[0]]}">${x.verdict[1]}</b><span>Waste ${x.wp.toFixed(1)}% · ${(x.w/1000).toFixed(1)} t extra paper · ${esc(dmy(S.from))}${S.from!==S.to?' to '+esc(dmy(S.to)):''}</span><small>Target: up to 3% = good, 3–6% = watch, above 6% = too high</small></div>
+ <ul class="pl-lines">${sumLines(x).map(l=>`<li>${esc(l)}</li>`).join('')}</ul>
+ <div class="pl-sgrid">
+ <div><h4>Day vs Night</h4><table class="pl-t"><thead><tr><th>Shift</th><th class="n">Jobs</th><th class="n">Planned t</th><th class="n">Used t</th><th class="n">Waste %</th></tr></thead><tbody>${x.shifts.map(s=>`<tr><td><b>${s.shift}</b></td><td class="n">${s.jobs}</td><td class="n">${ton(s.exp)}</td><td class="n">${ton(s.act)}</td><td class="n ${s.wp>6?'pl-red':s.wp<=3?'pl-green':''}"><b>${s.wp==null?'—':s.wp.toFixed(1)+'%'}</b></td></tr>`).join('')}</tbody></table></div>
+ <div><h4>Waste % day by day</h4><table class="pl-t pl-trend"><tbody>${x.days.map(d=>`<tr><td>${esc(dmy(d.d).slice(0,5))}</td><td class="n"><b>${d.wp==null?'—':d.wp.toFixed(1)+'%'}</b></td><td class="tb">${bar(d.wp)}</td></tr>`).join('')}</tbody></table></div>
+ <div><h4>Customers with most extra paper</h4><table class="pl-t"><thead><tr><th>Customer</th><th class="n">Jobs</th><th class="n">Extra t</th><th class="n">Waste %</th></tr></thead><tbody>${x.custs.map(c=>`<tr><td>${esc(c.name)}</td><td class="n">${c.jobs}</td><td class="n">${(c.w/1000).toFixed(2)}</td><td class="n"><b>${c.wp.toFixed(1)}%</b></td></tr>`).join('')||'<tr><td colspan="4">None</td></tr>'}</tbody></table></div>
+ <div><h4>Job cards with most extra paper</h4><table class="pl-t"><thead><tr><th>Job</th><th>Customer / item</th><th class="n">Extra kg</th><th class="n">%</th></tr></thead><tbody>${x.topJobs.map(j=>`<tr><td><b>${esc(j.wo.replace(/^\d+\/\d+\//,''))}</b><small>${esc(dmy(j.d))} ${esc(j.shift||'')}</small></td><td>${esc(cnm(j.customer))}<small>${esc(j.model||j.item||'')}</small></td><td class="n">${fmt(j.var_kg)}</td><td class="n"><b>${j.var_pct}%</b></td></tr>`).join('')||'<tr><td colspan="4">None</td></tr>'}</tbody></table></div>
+ </div>
+ <h4>What to do</h4><ol class="pl-lines">${sumActions(x).map(a=>`<li>${esc(a)}</li>`).join('')}</ol>
+ <p class="pl-note">Waste = paper actually used (ERP reels) minus paper needed as per BOM for the boxes made. Only job cards with BOM, production and ERP paper are counted (${x.counted} of ${x.total}). Use the Owner report / Job cards tabs for details. ⬇ PDF gives this page on one A4 sheet.</p></div>`;}
+async function sumPdf(btn){const x=sumData();if(!x)return;if(btn){btn.disabled=true;btn.textContent='…';}
+ try{if(!(window.jspdf&&window.jspdf.jsPDF))await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  if(!(window.jspdf.jsPDF.API&&window.jspdf.jsPDF.API.autoTable))await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+  const doc=new window.jspdf.jsPDF({unit:'pt',format:'a4'}),W=doc.internal.pageSize.getWidth(),M=32;
+  const T={theme:'grid',alternateRowStyles:{fillColor:[255,255,255]},styles:{textColor:0,lineColor:[0,0,0],lineWidth:0.5,fontSize:8.5,cellPadding:3},headStyles:{fillColor:[30,30,30],textColor:255,fontStyle:'bold'}};
+  doc.setFillColor(30,30,30);doc.rect(0,0,W,46,'F');doc.setTextColor(255);doc.setFont('helvetica','bold');doc.setFontSize(15);doc.text('STARISH AUTOPAC - Paper Use Summary (Owner)',M,22);
+  doc.setFontSize(9);doc.setFont('helvetica','normal');doc.text(asc('Production date: '+dmy(S.from)+(S.from!==S.to?' to '+dmy(S.to):'')+'   |   Generated '+new Date().toLocaleString('en-IN')),M,37);
+  let y=66;doc.setDrawColor(0);doc.setLineWidth(1.5);doc.rect(M,y-14,W-2*M,40);doc.setTextColor(0);doc.setFont('helvetica','bold');doc.setFontSize(14);
+  doc.text(asc(x.verdict[1].toUpperCase()+'  -  Waste '+x.wp.toFixed(1)+'%  ('+(x.w/1000).toFixed(1)+' t extra)'),M+8,y+4);
+  doc.setFont('helvetica','normal');doc.setFontSize(8);doc.text('Target: up to 3% = good, 3-6% = watch, above 6% = too high',M+8,y+18);y+=40;
+  doc.setFontSize(9.5);sumLines(x).forEach(l=>{const t=doc.splitTextToSize(asc('- '+l),W-2*M);doc.text(t,M,y);y+=t.length*12+2;});
+  const half=(W-2*M-12)/2;
+  doc.autoTable({...T,startY:y+4,margin:{left:M,right:W-M-half},head:[['Shift','Jobs','Planned t','Used t','Waste %']],body:x.shifts.map(s=>[s.shift,s.jobs,ton(s.exp),ton(s.act),s.wp==null?'-':s.wp.toFixed(1)+'%']),columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'},4:{halign:'right',fontStyle:'bold'}}});
+  const yL=doc.lastAutoTable.finalY;
+  // day trend bars (right)
+  const bx=M+half+12;let by=y+4;doc.setFont('helvetica','bold');doc.setFontSize(9);doc.text('Waste % day by day',bx,by+8);by+=14;doc.setFont('helvetica','normal');doc.setFontSize(7.5);
+  const mx=Math.max(8,...x.days.map(d=>Math.abs(num(d.wp)))),rowH=Math.min(11,Math.max(6,(170)/Math.max(1,x.days.length)));
+  x.days.forEach(d=>{doc.text(dmy(d.d).slice(0,5),bx,by+rowH-2);const v=num(d.wp),bw=(half-80)*Math.min(1,Math.abs(v)/mx);doc.setFillColor(v>6?20:v>3?90:160);if(d.wp!=null)doc.rect(bx+30,by+1,bw,rowH-3,'F');doc.text(d.wp==null?'-':v.toFixed(1)+'%',bx+34+bw,by+rowH-2);by+=rowH;});
+  y=Math.max(yL,by)+14;
+  doc.setFont('helvetica','bold');doc.setFontSize(10);doc.text('Customers with most extra paper',M,y);
+  doc.autoTable({...T,startY:y+5,margin:{left:M,right:M},head:[['Customer','Jobs','Extra t','Waste %']],body:x.custs.map(c=>[asc(c.name),c.jobs,(c.w/1000).toFixed(2),c.wp.toFixed(1)+'%']),columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right',fontStyle:'bold'}}});
+  y=doc.lastAutoTable.finalY+14;doc.text('Job cards with most extra paper',M,y);
+  doc.autoTable({...T,startY:y+5,margin:{left:M,right:M},head:[['Job','Date / shift','Customer','Item','Extra kg','%','Why']],body:x.topJobs.map(j=>[j.wo.replace(/^\d+\/\d+\//,''),dmy(j.d)+' '+(j.shift||''),asc(cnm(j.customer)),asc((j.model||j.item||'').slice(0,40)),fmt(j.var_kg),j.var_pct+'%',asc(why0(j)).slice(0,90)]),columnStyles:{4:{halign:'right'},5:{halign:'right',fontStyle:'bold'},6:{cellWidth:150}},styles:{...T.styles,fontSize:7.5}});
+  y=doc.lastAutoTable.finalY+14;if(x.mills.length){doc.setFont('helvetica','bold');doc.setFontSize(10);doc.text('Paper mills (running loss, lower is better)',M,y);
+   doc.autoTable({...T,startY:y+5,margin:{left:M,right:M},head:[['Mill','Jobs','Paper used t','Loss %','Ups & downs (+/-%)']],body:x.mills.slice(0,8).map(m=>[asc(mshort(m.supplier)),m.wos,(num(m.kg)/1000).toFixed(1),m.proc_pct+'%',m.spread==null?'-':'+/-'+m.spread]),columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right',fontStyle:'bold'},4:{halign:'right'}}});y=doc.lastAutoTable.finalY+14;}
+  const H=doc.internal.pageSize.getHeight();if(y>H-110){doc.addPage();y=40;}
+  doc.setFont('helvetica','bold');doc.setFontSize(10);doc.text('What to do',M,y);y+=13;doc.setFont('helvetica','normal');doc.setFontSize(9);
+  sumActions(x).forEach((a,i)=>{const t=doc.splitTextToSize(asc((i+1)+'. '+a),W-2*M);doc.text(t,M,y);y+=t.length*11+2;});
+  doc.setFontSize(7.5);doc.text(doc.splitTextToSize(asc('Waste = paper actually used (ERP reels) minus paper needed as per BOM for the boxes made. Counted: '+x.counted+' of '+x.total+' job cards (others: no BOM, wrong reel booking or no ERP paper).'),W-2*M),M,H-28);
+  doc.save('Paper_Owner_Summary_'+S.from+(S.from!==S.to?'_to_'+S.to:'')+'.pdf');}
+ catch(e){alert(e.message||e);}finally{if(btn){btn.disabled=false;btn.textContent='⬇ PDF';}}}
 async function dailyPdf(btn){const day=S.day||S.to;if(!day)return;if(btn){btn.disabled=true;btn.textContent='…';}
  try{const d=await rpc('job_paper_pl',{p_from:day,p_to:day});
   if(!(window.jspdf&&window.jspdf.jsPDF))await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
@@ -225,7 +300,7 @@ export function mountPaperPL(el,o){if(!el)return;S.root=el;el.classList.add('pl-
  if(o.shift){const sh=['Day','Night'].includes(o.shift)?o.shift:'all';if(sh!==S.sh)S.sh=sh;}
  draw();if(!S.data||chg)load();}
 
-const CSS=`.pl-root{max-width:1500px}.pl-mg{color:#6a1b9a!important;font-weight:600}.pl-merge{background:#f3e5f5;color:#6a1b9a}.pl-sec{margin:18px 0 8px;font-size:18px;padding:8px 12px;border-radius:8px}.pl-sec.bad{background:#fdecea;color:#b71c1c}.pl-sec.ok{background:#e8f5e9;color:#1b5e20}.pl-cust{margin:10px 0 16px}.pl-cust h3{margin:6px 0;font-size:16px}.pl-cust h3 small{font-weight:400;color:#607d8b;font-size:12px;margin-left:6px}.pl-item{margin:6px 0 10px 10px}.pl-inote{font-size:12px;color:#37474f;margin:2px 0 4px}.r-bad td{background:#fff1f0}.r-att td{background:#fffaf0}
+const CSS=`.pl-root{max-width:1500px}.pl-sum{background:#fff;border-radius:12px;padding:14px 16px;margin-top:8px}.pl-verd{border:3px solid;border-radius:12px;padding:12px 16px;display:flex;flex-direction:column;gap:2px}.pl-verd b{font-size:22px}.pl-verd span{font-size:16px;color:#263238}.pl-lines{font-size:15px;line-height:1.6;color:#111}.pl-sgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px}.pl-sum h4{margin:10px 0 6px;font-size:15px}.pl-trend td{padding:2px 6px}.pl-trend .tb{width:60%}.sb{display:inline-block;height:10px;border-radius:3px}.b-g{background:#2e7d32}.b-w{background:#ef6c00}.b-h{background:#c62828}.pl-mg{color:#6a1b9a!important;font-weight:600}.pl-merge{background:#f3e5f5;color:#6a1b9a}.pl-sec{margin:18px 0 8px;font-size:18px;padding:8px 12px;border-radius:8px}.pl-sec.bad{background:#fdecea;color:#b71c1c}.pl-sec.ok{background:#e8f5e9;color:#1b5e20}.pl-cust{margin:10px 0 16px}.pl-cust h3{margin:6px 0;font-size:16px}.pl-cust h3 small{font-weight:400;color:#607d8b;font-size:12px;margin-left:6px}.pl-item{margin:6px 0 10px 10px}.pl-inote{font-size:12px;color:#37474f;margin:2px 0 4px}.r-bad td{background:#fff1f0}.r-att td{background:#fffaf0}
 .pl-top{display:flex;align-items:center;gap:12px;margin-bottom:12px}.pl-top h2{margin:0;font-size:20px}
 .pl-root .pl-btn,.pl-root .pl-tabs button,.pl-root .pl-chips button{border:1px solid #d5dde5;background:#fff;color:#1f2d3a;border-radius:10px;padding:8px 12px;font-weight:600;cursor:pointer}
 .pl-root .pl-tabs button.on{background:#1f4e78;color:#fff;border-color:#1f4e78}.pl-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
