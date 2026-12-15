@@ -142,11 +142,11 @@ async function pdf(btn){const t=tableData();if(!t)return;if(btn){btn.disabled=tr
   if(!(window.jspdf.jsPDF.API&&window.jspdf.jsPDF.API.autoTable))await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
   const doc=new window.jspdf.jsPDF({orientation:'landscape',unit:'pt',format:'a4'}),W=doc.internal.pageSize.getWidth(),s=S.data.summary||{};
   doc.setFillColor(31,78,120);doc.rect(28,24,W-56,30,'F');doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(14);doc.text('STARISH AUTOPAC - Paper P&L: '+t.title,38,44);
-  doc.setTextColor(40,40,40);doc.setFont('helvetica','normal');doc.setFontSize(9);
+  doc.setTextColor(0);doc.setFont('helvetica','normal');doc.setFontSize(9);
   doc.text('Production '+dmy(S.from)+' to '+dmy(S.to)+'  |  Expected '+ton(s.exp_kg)+' t  |  Actual '+ton(s.act_kg)+' t  |  Extra '+ton(num(s.act_kg)-num(s.exp_kg))+' t ('+pct(num(s.act_kg)-num(s.exp_kg),s.exp_kg)+')  |  Rejection '+ton(s.rej_kg)+' t  |  GSM change '+ton(s.gsm_kg)+' t  |  Process '+ton(s.proc_kg)+' t  |  Generated '+new Date().toLocaleString('en-IN'),28,68);
-  doc.autoTable({head:[t.head],body:t.rows.map(r=>r.map(asc)),startY:80,margin:{left:28,right:28},styles:{font:'helvetica',fontSize:7,cellPadding:3,overflow:'linebreak',valign:'top'},headStyles:{fillColor:[38,50,56],textColor:255,fontStyle:'bold'},
-   didParseCell:c=>{if(c.section==='body'&&t.flag[c.row.index]==='red'){c.cell.styles.textColor=[192,0,0];c.cell.styles.fontStyle='bold';}},
-   didDrawPage:()=>{doc.setFontSize(8);doc.setTextColor(120);doc.text('Page '+doc.internal.getNumberOfPages(),W-70,doc.internal.pageSize.getHeight()-14);}});
+  doc.autoTable({head:[t.head],body:t.rows.map(r=>r.map(asc)),startY:80,margin:{left:28,right:28},alternateRowStyles:{fillColor:[255,255,255]},styles:{textColor:0,lineColor:[0,0,0],lineWidth:0.4,font:'helvetica',fontSize:7,cellPadding:3,overflow:'linebreak',valign:'top'},headStyles:{fillColor:[38,50,56],textColor:255,fontStyle:'bold'},
+   didParseCell:c=>{if(c.section==='body'&&t.flag[c.row.index]==='red'){c.cell.styles.textColor=[170,0,0];c.cell.styles.fontStyle='bold';}},
+   didDrawPage:()=>{doc.setFontSize(8);doc.setTextColor(0);doc.text('Page '+doc.internal.getNumberOfPages(),W-70,doc.internal.pageSize.getHeight()-14);}});
   doc.save('Paper_PL_'+t.title.replace(/\W+/g,'_')+'_'+S.from+'_to_'+S.to+'.pdf');}
  catch(e){alert(e.message);}finally{if(btn){btn.disabled=false;btn.textContent='⬇ PDF';}}}
 
@@ -156,44 +156,44 @@ async function dailyPdf(btn){const day=S.day||S.to;if(!day)return;if(btn){btn.di
   if(!(window.jspdf&&window.jspdf.jsPDF))await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
   if(!(window.jspdf.jsPDF.API&&window.jspdf.jsPDF.API.autoTable))await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
   const doc=new window.jspdf.jsPDF({orientation:'portrait',unit:'pt',format:'a4'}),W=doc.internal.pageSize.getWidth(),H=doc.internal.pageSize.getHeight(),M=28,s=d.summary||{},js=d.jobs||[];
-  const ex=num(s.act_kg)-num(s.exp_kg),red=[192,0,0],grn=[46,125,50];
+  const ex=num(s.act_kg)-num(s.exp_kg),red=[170,0,0],grn=[0,90,0];
   doc.setFillColor(31,78,120);doc.rect(M,24,W-2*M,34,'F');doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(14);
   doc.text('STARISH AUTOPAC - Paper P&L (job card wise)',M+10,40);doc.setFontSize(10);doc.text('Production date: '+dmy(day),M+10,53);
   doc.setFont('helvetica','normal');doc.setFontSize(8);doc.text('Generated '+new Date().toLocaleString('en-IN'),W-M-10,53,{align:'right'});
-  doc.autoTable({startY:68,margin:{left:M,right:M},theme:'grid',styles:{fontSize:9,cellPadding:4,halign:'center'},headStyles:{fillColor:[236,239,241],textColor:30,fontStyle:'bold'},
+  doc.autoTable({startY:68,margin:{left:M,right:M},theme:'grid',alternateRowStyles:{fillColor:[255,255,255]},styles:{textColor:0,lineColor:[0,0,0],lineWidth:0.4,fontSize:9,cellPadding:4,halign:'center'},headStyles:{fillColor:[255,255,255],textColor:0,fontStyle:'bold'},
    head:[['Job cards','Planned (BOM)','Actual (ERP)','Waste','Rejection','GSM change','Process waste']],
    body:[[fmt(s.wos)+' ('+fmt(s.ok_wos)+' counted, '+fmt(s.noerp)+' no ERP paper)',ton(s.exp_kg)+' t',ton(s.act_kg)+' t',(ex>0?'+':'')+ton(ex)+' t ('+pct(ex,s.exp_kg)+')',ton(s.rej_kg)+' t',(num(s.gsm_kg)>0?'+':'')+ton(s.gsm_kg)+' t',ton(s.proc_kg)+' t ('+pct(s.proc_kg,s.exp_kg)+')']],
    didParseCell:c=>{if(c.section==='body'&&c.column.index===3){c.cell.styles.textColor=ex>0?red:grn;c.cell.styles.fontStyle='bold';}}});
-  doc.autoTable({startY:doc.lastAutoTable.finalY+8,margin:{left:M,right:M},theme:'grid',styles:{fontSize:8.5,cellPadding:3,halign:'right'},headStyles:{fillColor:[31,78,120],textColor:255,halign:'center'},columnStyles:{0:{halign:'left',fontStyle:'bold'}},
+  doc.autoTable({startY:doc.lastAutoTable.finalY+8,margin:{left:M,right:M},theme:'grid',alternateRowStyles:{fillColor:[255,255,255]},styles:{textColor:0,lineColor:[0,0,0],lineWidth:0.4,fontSize:8.5,cellPadding:3,halign:'right'},headStyles:{fillColor:[31,78,120],textColor:255,halign:'center'},columnStyles:{0:{halign:'left',fontStyle:'bold'}},
    head:[['Shift','Job cards','Boxes','Planned t (BOM)','Actual t','Waste t','Waste %','Not counted']],
    body:shiftRows(d).map(r=>{const w=num(r.act_kg)-num(r.exp_kg);return [r.shift==='?'?'Time missing':r.shift+(r.shift==='Day'?' (7:50-18:30)':r.shift==='Night'?' (18:30-5:30)':''),fmt(r.wos)+' ('+fmt(r.ok_wos)+' counted)',fmt(r.boxes),ton(r.exp_kg),ton(r.act_kg),(w>0?'+':'')+ton(w),pct(w,r.exp_kg),fmt(r.check)+' check, '+fmt(r.noerp)+' no ERP'];}),
-   didParseCell:c=>{if(c.section==='body'&&c.row.raw&&c.row.raw[0]==='Total'){c.cell.styles.fontStyle='bold';c.cell.styles.fillColor=[238,243,248];}if(c.section==='body'&&(c.column.index===5||c.column.index===6)){c.cell.styles.fontStyle='bold';}}});
-  doc.setFontSize(7.5);doc.setTextColor(90);
+   didParseCell:c=>{if(c.section==='body'&&c.row.raw&&c.row.raw[0]==='Total'){c.cell.styles.fontStyle='bold';c.cell.styles.fillColor=[255,255,255];}if(c.section==='body'&&(c.column.index===5||c.column.index===6)){c.cell.styles.fontStyle='bold';}}});
+  doc.setFontSize(7.5);doc.setTextColor(0);
   doc.text(doc.splitTextToSize('All corrugation production entries of this Production Date. No paper in ERP = produced but no reel consumption saved in ERP yet. Expected = ERP BOM kg per box x corrugation Production Qty. Actual = ERP reel-wise consumption. Rejection = BOM kg x Rej Qty. GSM change = paper added (+) / saved (-) by using another GSM than BOM. Process waste = rest (setup, splice, trim, bit reel not returned). Totals use only jobs with BOM + production and no data problem. Check data = actual >1.5x or <0.85x expected (often full reels booked with balance 0).',W-2*M),M,doc.lastAutoTable.finalY+12);
-  doc.autoTable({startY:doc.lastAutoTable.finalY+40,margin:{left:M,right:M},styles:{font:'helvetica',fontSize:7.5,cellPadding:2.5,overflow:'linebreak',valign:'top'},headStyles:{fillColor:[38,50,56],textColor:255,fontStyle:'bold'},
+  doc.autoTable({startY:doc.lastAutoTable.finalY+40,margin:{left:M,right:M},alternateRowStyles:{fillColor:[255,255,255]},styles:{textColor:0,lineColor:[0,0,0],lineWidth:0.4,font:'helvetica',fontSize:7.5,cellPadding:2.5,overflow:'linebreak',valign:'top'},headStyles:{fillColor:[38,50,56],textColor:255,fontStyle:'bold'},
    columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'},7:{halign:'right'},8:{halign:'right'},9:{halign:'right'}},
    head:[['WO','Shift','Customer / item','Boxes','Plan kg','Act kg','Waste kg','Rej kg','GSM chg','Process','Status']],
    body:js.map(j=>[j.wo.replace(/^\d+\/\d+\//,''),(j.shift||'')+'\n'+(j.start_time||''),(j.customer||'')+'\n'+(j.model||j.item||''),fmt(j.prod),j.exp_kg==null?'-':fmt(j.exp_kg),j.act_kg==null?'-':fmt(j.act_kg),j.var_kg==null?'-':sgn(j.var_kg)+(j.var_pct==null?'':'\n'+(num(j.var_pct)>0?'+':'')+j.var_pct+'%'),j.rej_kg==null?'-':fmt(j.rej_kg),j.gsm_kg==null||!num(j.gsm_kg)?'-':sgn(j.gsm_kg),j.proc_kg==null?'-':sgn(j.proc_kg),(ST[j.status]||[j.status])[0]]),
-   didParseCell:c=>{c.cell.text=(c.cell.text||[]).map(asc);if(c.section!=='body')return;const j=js[c.row.index];if(c.column.index===6&&num(j.var_kg)>0)c.cell.styles.textColor=red;if(c.column.index===10){if(j.status==='HIGH WASTE'||j.status==='CHECK DATA'){c.cell.styles.textColor=red;c.cell.styles.fontStyle='bold';}else if(j.status==='GOOD')c.cell.styles.textColor=grn;}}});
+   didParseCell:c=>{c.cell.text=(c.cell.text||[]).map(asc);if(c.section!=='body')return;const j=js[c.row.index];if(c.column.index===6&&num(j.var_kg)>0)c.cell.styles.textColor=red;c.cell.styles.fontStyle='bold';if(c.column.index===10){if(j.status==='HIGH WASTE'||j.status==='CHECK DATA'){c.cell.styles.textColor=red;c.cell.styles.fontStyle='bold';}else if(j.status==='GOOD')c.cell.styles.textColor=grn;c.cell.styles.fontStyle='bold';}}});
   for(const j of js){const pl=j.plies_d||[];if(!pl.length)continue;let y=doc.lastAutoTable.finalY+14;if(y>H-110){doc.addPage();y=40;}
    doc.setFont('helvetica','bold');doc.setFontSize(9);doc.setTextColor(31,78,120);doc.text(asc(j.wo+'  '+(j.shift?j.shift+' '+(j.start_time||'')+'  ':'')+(j.customer||'').slice(0,40)+'  |  '+fmt(j.prod)+' boxes  |  '+(ST[j.status]||[j.status])[0]),M,y);
-   doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(90);doc.text(asc(j.model||j.item||'').slice(0,110),M,y+10);
-   doc.autoTable({startY:y+14,margin:{left:M,right:M},theme:'grid',styles:{fontSize:7,cellPadding:2,overflow:'linebreak'},headStyles:{fillColor:[84,110,122],textColor:255},
+   doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(0);doc.text(asc(j.model||j.item||'').slice(0,110),M,y+10);
+   doc.autoTable({startY:y+14,margin:{left:M,right:M},theme:'grid',alternateRowStyles:{fillColor:[255,255,255]},styles:{textColor:0,lineColor:[0,0,0],lineWidth:0.4,fontSize:7,cellPadding:2,overflow:'linebreak'},headStyles:{fillColor:[38,50,56],textColor:255},
     columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'},7:{halign:'right'}},
     head:[['Ply','BOM GSM/BF/Shade','Used (GSM/BF/Shade size)','Exp kg','Act kg','Var kg','GSM chg','Process','Mill']],
     body:pl.map(p=>[p.ply_name||('Ply '+p.ply),p.bgsm?fmt(p.bgsm)+'/'+p.bbf+'/'+String(p.bshade||'').slice(0,3)+' ('+p.bdeckle+')':'-',(p.specs||'-')+(num(p.full0)?'\n'+fmt(p.full0)+' reel full (bal 0)':''),p.exp_kg==null?'-':fmt(p.exp_kg),p.act_kg==null?'-':fmt(p.act_kg),p.var_kg==null?'-':sgn(p.var_kg),p.gsm_kg==null||!num(p.gsm_kg)?'-':sgn(p.gsm_kg),p.exp_kg&&p.act_kg?sgn(p.proc_kg):'-',String(p.sups||'').replace(/Private Limited|Pvt\.? ?Ltd\.?|\(P\)|Limited/gi,'').trim()]),
-    didParseCell:c=>{c.cell.text=(c.cell.text||[]).map(asc);if(c.section==='body'&&c.column.index===5&&num(pl[c.row.index].var_kg)>0)c.cell.styles.textColor=red;}});}
+    didParseCell:c=>{c.cell.text=(c.cell.text||[]).map(asc);if(c.section==='body'&&c.column.index===5&&num(pl[c.row.index].var_kg)>0)c.cell.styles.textColor=red;c.cell.styles.fontStyle='bold';}});}
   let y=doc.lastAutoTable.finalY+18;if(y>H-160){doc.addPage();y=40;}
   doc.setFont('helvetica','bold');doc.setFontSize(10);doc.setTextColor(31,78,120);doc.text('Same vs other GSM (this day)',M,y);
-  doc.autoTable({startY:y+6,margin:{left:M,right:M},theme:'grid',styles:{fontSize:7.5,cellPadding:2.5},headStyles:{fillColor:[38,50,56],textColor:255},
+  doc.autoTable({startY:y+6,margin:{left:M,right:M},theme:'grid',alternateRowStyles:{fillColor:[255,255,255]},styles:{textColor:0,lineColor:[0,0,0],lineWidth:0.4,fontSize:7.5,cellPadding:2.5},headStyles:{fillColor:[38,50,56],textColor:255},
    head:[['GSM used','Jobs','Plies','Exp kg','Act kg','GSM chg kg','Rej kg','Process kg','Process %']],
    body:(d.gsm||[]).map(r=>[GT[r.tag]||r.tag,fmt(r.wos),fmt(r.plies),fmt(r.exp_kg),fmt(r.act_kg),sgn(r.gsm_kg),fmt(r.rej_kg),sgn(r.proc_kg),r.proc_pct+'%'])});
   y=doc.lastAutoTable.finalY+18;if(y>H-140){doc.addPage();y=40;}
   doc.setFont('helvetica','bold');doc.setFontSize(10);doc.setTextColor(31,78,120);doc.text('Mill wise (this day)',M,y);
-  doc.autoTable({startY:y+6,margin:{left:M,right:M},theme:'grid',styles:{fontSize:7.5,cellPadding:2.5},headStyles:{fillColor:[38,50,56],textColor:255},
+  doc.autoTable({startY:y+6,margin:{left:M,right:M},theme:'grid',alternateRowStyles:{fillColor:[255,255,255]},styles:{textColor:0,lineColor:[0,0,0],lineWidth:0.4,fontSize:7.5,cellPadding:2.5},headStyles:{fillColor:[38,50,56],textColor:255},
    head:[['Mill / supplier','Jobs','Plies','Reels','Used kg','Process kg','Process %','Variation +/-%']],
    body:(d.mills||[]).map(r=>[r.supplier,fmt(r.wos),fmt(r.plies),fmt(r.reels),fmt(r.kg),sgn(r.proc_kg),r.proc_pct+'%',r.spread==null?'-':r.spread])});
-  const n=doc.internal.getNumberOfPages();for(let i=1;i<=n;i++){doc.setPage(i);doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(120);doc.text('Paper P&L '+dmy(day)+'  -  Page '+i+' of '+n,W-M,H-14,{align:'right'});}
+  const n=doc.internal.getNumberOfPages();for(let i=1;i<=n;i++){doc.setPage(i);doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(0);doc.text('Paper P&L '+dmy(day)+'  -  Page '+i+' of '+n,W-M,H-14,{align:'right'});}
   if(!js.length){doc.setPage(1);doc.setFontSize(11);doc.setTextColor(192,0,0);doc.text('No ERP paper consumption found for this production date yet.',M,200);}
   doc.save('Paper_PL_Daily_'+day+'.pdf');}
  catch(e){alert(e.message);}finally{if(btn){btn.disabled=false;btn.textContent='⬇ Daily A4 PDF';}}}
