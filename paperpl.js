@@ -12,7 +12,8 @@ const pct=(a,b)=>num(b)?(100*num(a)/num(b)).toFixed(1)+'%':'—';
 const sgn=v=>(num(v)>0?'+':'')+fmt(v);
 const dmy=s=>s?String(s).slice(0,10).split('-').reverse().join('-'):'';
 const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
-async function rpc(fn,body){const r=await fetch(URL_+fn,{method:'POST',headers:{apikey:KEY_,Authorization:'Bearer '+KEY_,'Content-Type':'application/json'},body:JSON.stringify(body)});const t=await r.text();let j=null;try{j=t?JSON.parse(t):null}catch{}if(!r.ok)throw Error((j&&(j.message||j.hint))||('Server error '+r.status));return j;}
+async function rpc(fn,body,n=0){try{return await rpc1(fn,body);}catch(e){if(n<2&&/timeout|50[234]|Failed to fetch/i.test(e.message)){await new Promise(r=>setTimeout(r,1500*(n+1)));return rpc(fn,body,n+1);}if(/timeout/i.test(e.message))throw Error('Server busy. Please tap Apply dates again after 1 minute.');throw e;}}
+async function rpc1(fn,body){const r=await fetch(URL_+fn,{method:'POST',headers:{apikey:KEY_,Authorization:'Bearer '+KEY_,'Content-Type':'application/json'},body:JSON.stringify(body)});const t=await r.text();let j=null;try{j=t?JSON.parse(t):null}catch{}if(!r.ok)throw Error((j&&(j.message||j.hint))||('Server error '+r.status));return j;}
 
 const S={root:null,data:null,busy:false,err:'',from:'',to:'',tab:'sum',q:'',st:'all',open:'',det:{},detBusy:'',day:'',sh:'all'};
 const ST={'MERGED':['Merged run (paper on main job)','pl-merge'],'GOOD':['Good (up to 3% extra)','pl-good'],'WATCH':['Watch (3-8%)','pl-watch'],'HIGH WASTE':['High waste (>8%)','pl-high'],'CHECK DATA':['Check data','pl-check'],'NO BOM':['No BOM','pl-grey'],'NO PRODUCTION':['No production qty','pl-grey'],'NO ERP PAPER':['No paper in ERP','pl-noerp'],'NOT RUN':['Not run','pl-grey']};
