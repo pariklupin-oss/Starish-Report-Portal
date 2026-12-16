@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vehicle Planner</title>
+<style>
+:root{--bg:#f3f5f7;--card:#fff;--ink:#1f2d3a;--mut:#5d6b74;--line:#e3e8ec;--pr:#1f4e78;--ok:#2e7d32;--amb:#c25e00;--red:#c62828}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{background:#263238;color:#fff;padding:12px 16px}header h1{margin:0;font-size:19px}header p{margin:2px 0 0;color:#cfd8dc;font-size:12.5px}
+main{max-width:1200px;margin:0 auto;padding:12px 16px 40px}
+.card{background:var(--card);border-radius:14px;box-shadow:0 1px 3px rgba(0,0,0,.08);padding:14px;margin:0 0 12px}
+h2{font-size:15px;margin:0 0 10px}label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);font-weight:600;gap:4px}
+input,select{font:inherit;padding:9px 10px;border:1px solid #cfd8dc;border-radius:9px;background:#fff;color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}.row>label{flex:1;min-width:200px}
+button{font:inherit;font-weight:600;border:1px solid #cfd8dc;background:#fff;color:var(--ink);border-radius:9px;padding:9px 14px;cursor:pointer}
+button.pri{background:var(--pr);border-color:var(--pr);color:#fff}button:disabled{opacity:.5}
+.wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}th{background:#263238;color:#fff;text-align:left;padding:8px;white-space:nowrap}
+td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}td small{display:block;color:var(--mut);font-size:11.5px}.n{text-align:right;white-space:nowrap}
+td input.q{width:100px;text-align:right;padding:6px 8px}tr.sel td{background:#eef5fc}
+.chip{display:inline-block;border-radius:8px;padding:1px 7px;font-size:11.5px;font-weight:700;background:#eceff1;color:#37474f;margin:1px 2px 1px 0}
+.rec{border-left:5px solid var(--ok)}.rec.split{border-left-color:var(--amb)}.big{font-size:22px;font-weight:800}
+.bar{height:10px;background:#e8edf1;border-radius:6px;overflow:hidden;min-width:90px}.bar i{display:block;height:100%}
+.ok{color:var(--ok)}.amb{color:var(--amb)}.red{color:var(--red)}.mut{color:var(--mut)}
+.vbtn.on{background:var(--pr);color:#fff;border-color:var(--pr)}.warn{background:#fff3e0;border-left:4px solid #f08c00;padding:8px 12px;border-radius:8px;margin:8px 0;color:#7a3e00}
+.muted{color:var(--mut);font-size:12.5px}
+@media print{header,.noprint{display:none!important}body{background:#fff}.card{box-shadow:none;border:1px solid #ccc}}
+</style></head><body>
+<header><h1>Vehicle Planner</h1><p>Pick the customer, enter the quantity for each item, and get the right vehicle and a loading sheet before loading starts.</p></header>
+<main>
+<div class="card noprint"><h2>1. Customer and items</h2>
+ <div class="row"><label>Customer<input id="cust" list="custList" placeholder="Type customer name"><datalist id="custList"></datalist></label>
+ <label>Or search any item<input id="q" placeholder="Item code or name"></label><button id="go" class="pri">Show items</button></div>
+ <p class="muted" id="msg">Loading…</p>
+ <div class="wrap" id="items"></div></div>
+<div id="out"></div>
+</main>
+<script>
+const URL_='https://axgyeppfrcmhwrpxztvv.supabase.co/rest/v1/rpc/',KEY_='sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT';
+const rpc=async(fn,b)=>{const r=await fetch(URL_+fn,{method:'POST',headers:{apikey:KEY_,Authorization:'Bearer '+KEY_,'Content-Type':'application/json'},body:JSON.stringify(b||{})});const t=await r.text();const j=t?JSON.parse(t):null;if(!r.ok)throw Error((j&&j.message)||('Server error '+r.status));return j;};
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=v=>Number(v)||0,fmt=v=>Math.round(num(v)).toLocaleString('en-IN'),$=s=>document.querySelector(s);
+const FT=304.8,GAP=30,TOP=150;                       // mm: gap per row, head room
+const THK={2:2.5,3:4,5:7,7:10.5};                    // board thickness (mm) by ply
+const KGM2={2:0.35,3:0.5,5:0.75,7:1.0};              // kg per sq m (used only when ERP box weight is missing)
+// Practical loading learned from the last 2.5 months of invoices (vehicles are loaded above the body size): length factor and max load kg
+const LF={v14:1.15,v18:1.25,v20:1.25,v22:1.3,v24:1.25,v28:1.3,v30:1.35,v32:1.35,vac:1.5};
+const PL={v14:2000,v18:6000,v20:7500,v22:9000,v24:10000,v28:10000,v30:12000,v32:12000,vac:1500};
+const lf=v=>num(v.load_factor)||LF[v.id]||1.25,pl=v=>PL[v.id]||num(v.payload_kg);
+const S={veh:[],items:[],pick:{},view:null};
+
+// One piece as it is loaded: footprint a x b (mm), height per piece, weight
+function piece(it){const s=it.spec;if(!s)return null;const ply=Math.round(num(s.ply))||3,t=THK[ply]||5;
+ const box=String(s.box||''),cat=String(s.cat||'')||(/BOARD/i.test(box+' '+it.name)?'BOARD':'BOX');
+ const sw=num(s.dk)*10/(num(s.dups)||num(s.ups)||1),sl=num(s.cl)*10/(num(s.cups)||1);
+ let a,b,layers,how;
+ const fold=cat==='BOX'&&/RSC|FLAP|UNIVERSAL|FOLD/i.test(box);
+ if(fold&&sw>0&&sl>0&&sl<7000){a=sl/2;b=sw;layers=2;how='folded box';}
+ else if(fold&&num(s.l)&&num(s.w)&&num(s.h)){a=num(s.l)+num(s.w)+40;b=num(s.w)+num(s.h);layers=2;how='folded box';}
+ else if(sw>0&&sl>0&&sl<7000){a=sl;b=sw;layers=1;how=cat==='BOARD'?'flat board':'flat sheet';}
+ else if(num(s.l)&&num(s.w)){a=num(s.l);b=num(s.w);layers=1;how='flat';}else return null;
+ if(a<b)[a,b]=[b,a];
+ let wt=num(s.wt);const est=!(wt>0);if(est)wt=(sw>0&&sl>0&&sl<7000?sw*sl:a*b*layers)/1e6*(KGM2[ply]||0.6);
+ const qb=num(s.qb)||(ply<=3?20:10);
+ return {a,b,h:layers*t,wt,qb,ply,how,estWt:est};}
+
+// Loading of a list [{it,qty}] in one vehicle: rows of stacks across the width
+function layout(list,v){const VL=num(v.l_ft)*FT*lf(v),VW=num(v.w_ft)*FT,VH=num(v.h_ft)*FT-TOP;let len=0,wt=0;const rows=[],bad=[];
+ for(const x of list){const p=piece(x.it);if(!p){bad.push(x);continue;}
+  const bh=p.qb*p.h,perStack=bh<=VH?Math.floor(VH/bh)*p.qb:Math.max(1,Math.floor(VH/p.h)),stacks=Math.ceil(x.qty/perStack);
+  let best=null;for(const [across,depth] of [[p.b,p.a],[p.a,p.b]]){const per=Math.floor(VW/across);if(per<1||depth>VL)continue;const r=Math.ceil(stacks/per),L=r*(depth+GAP);if(!best||L<best.L)best={across,depth,per,r,L};}
+  if(!best){bad.push(Object.assign({},x,{why:'too big for this vehicle'}));continue;}
+  len+=best.L;wt+=x.qty*p.wt;rows.push({x,p,perStack,stacks,bundles:Math.ceil(x.qty/p.qb),...best,w:x.qty*p.wt});}
+ return {v,len,VL,pct:VL?len*100/VL:999,wt,rows,bad,wpct:pl(v)?wt*100/pl(v):null};}
+
+const cap=v=>num(v.l_ft)*num(v.h_ft);
+function plan(list){const vs=S.veh.slice().sort((a,b)=>cap(a)-cap(b));const all=vs.map(v=>layout(list,v));
+ const fit=all.find(r=>!r.bad.length&&r.pct<=97&&(r.wpct==null||r.wpct<=100));if(fit)return {all,trucks:[fit]};
+ // split: fill the biggest vehicle again and again, then the smallest vehicle that takes the rest
+ const big=vs[vs.length-1];let rest=list.map(x=>({...x})),trucks=[],guard=0;
+ while(rest.length&&guard++<10){const one=layout(rest,big);if(one.pct<=97&&!one.bad.length){const small=vs.map(v=>layout(rest,v)).find(r=>!r.bad.length&&r.pct<=97&&(r.wpct==null||r.wpct<=100))||one;trucks.push(small);rest=[];break;}
+  const take=[];let L=0;const VL=num(big.l_ft)*FT*lf(big)*0.97;
+  for(const x of rest){const r=layout([x],big).rows[0];if(!r){continue;}if(L+r.L<=VL){take.push(x);L+=r.L;x.qty=0;continue;}
+   const perRow=r.per*r.perStack,rowsLeft=Math.floor((VL-L)/(r.depth+GAP));if(rowsLeft>0){const q=Math.min(x.qty,rowsLeft*perRow);take.push({...x,qty:q});x.qty-=q;L+=rowsLeft*(r.depth+GAP);}break;}
+  if(!take.length)break;trucks.push(layout(take,big));rest=rest.filter(x=>x.qty>0);}
+ return {all,trucks,split:true};}
+
+function itemsHtml(){if(!S.items.length)return '<p class="muted">No items. Pick a customer or search an item.</p>';
+ return `<table><thead><tr><th>Item</th><th>Size (box / board)</th><th class="n">FG stock</th><th class="n">Usual qty</th><th>Went before in</th><th class="n">Qty to send</th></tr></thead><tbody>`+S.items.map((it,i)=>{const p=piece(it),s=it.spec||{};
+  const used=it.used?Object.entries(it.used).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<span class="chip">${esc(k)} ×${n}</span>`).join(''):'<span class="mut">—</span>';
+  const size=p?`${esc(s.l||'')}${s.w?'×'+esc(s.w):''}${s.h?'×'+esc(s.h):''} mm · ${esc(s.ply||'')} ply<small>${p.how} ${Math.round(p.a)}×${Math.round(p.b)} mm · ${p.qb}/bundle · ${p.wt.toFixed(2)} kg${p.estWt?' (est.)':''}</small>`:'<span class="red">Size not in system yet</span>';
+  return `<tr class="${S.pick[it.code]>0?'sel':''}"><td><b>${esc(it.code)}</b><small>${esc(it.name)}</small></td><td>${size}</td><td class="n">${it.stock!=null?fmt(it.stock):'—'}</td><td class="n">${it.avg_qty?fmt(it.avg_qty):'—'}<small>${it.inv||0} invoices</small></td><td>${used}</td>
+  <td class="n"><input class="q" type="number" min="0" inputmode="numeric" data-i="${i}" value="${S.pick[it.code]||''}" placeholder="0"></td></tr>`;}).join('')+'</tbody></table>';}
+
+function outHtml(){const list=Object.entries(S.pick).filter(([c,q])=>q>0).map(([c,q])=>({it:S.all[c],qty:q})).filter(x=>x.it);
+ if(!list.length)return '';const P=plan(list),tr=P.trucks,noSize=list.filter(x=>!piece(x.it));
+ let h='';if(noSize.length)h+=`<div class="warn"><b>Size missing for:</b> ${noSize.map(x=>esc(x.it.code)).join(', ')}. These are left out of the vehicle check.</div>`;
+ const totW=list.reduce((a,x)=>{const p=piece(x.it);return a+(p?p.wt*x.qty:0)},0);
+ h+=`<div class="card rec ${P.split?'split':''}"><h2>2. Suggested vehicle</h2>`+(tr.length?`<div class="big">${P.split?tr.length+' vehicles: ':''}${tr.map(r=>esc(r.v.name)).join(' + ')}</div>
+  <p>${tr.map(r=>`${esc(r.v.name)}: <b>${Math.round(r.pct)}%</b> full${r.wpct!=null?`, ${Math.round(r.wpct)}% of load limit`:''}, ${fmt(r.wt)} kg`).join('<br>')}</p>`:'<p class="red">No vehicle can take these items. Check the sizes.</p>')+
+  `<p class="muted">Total ${fmt(list.reduce((a,x)=>a+x.qty,0))} pcs · about ${fmt(totW)} kg. Sizes, bundle qty and box weight come from the ERP BOM master. Vehicle capacity is the practical load seen in past dispatches.</p></div>`;
+ h+=`<div class="card noprint"><h2>All vehicles</h2><div class="wrap"><table><thead><tr><th>Vehicle</th><th>Inside size (ft)</th><th>Length used</th><th class="n">Weight</th><th>Result</th></tr></thead><tbody>`+P.all.map(r=>{const p=r.pct,c=r.bad.length||p>100?'red':p>90?'amb':'ok';
+  return `<tr><td><b>${esc(r.v.name)}</b></td><td>${r.v.l_ft} × ${r.v.w_ft} × ${r.v.h_ft}</td><td><div class="bar"><i style="width:${Math.min(p,100)}%;background:${c==='red'?'#d32f2f':c==='amb'?'#f08c00':'#43a047'}"></i></div><small>${Math.round(p)}% of practical load</small></td><td class="n">${fmt(r.wt)} kg${r.wpct!=null?`<small>${Math.round(r.wpct)}% of ${fmt(pl(r.v))} kg</small>`:''}</td>
+  <td class="${c}">${r.bad.length?'Item too big':p>100?'Does not fit':p>90?'Fits (tight)':'Fits'}</td></tr>`;}).join('')+'</tbody></table></div></div>';
+ tr.forEach((r,k)=>{h+=`<div class="card"><h2>3. Loading sheet ${tr.length>1?'— vehicle '+(k+1)+' ':''}(${esc(r.v.name)})</h2><p class="muted">Load in this order from the cabin side: largest and heaviest first. Bundles stand on the vehicle floor in stacks; stacks are placed across the width in rows.</p>
+ <div class="wrap"><table><thead><tr><th>#</th><th>Item</th><th class="n">Qty</th><th class="n">Bundles</th><th class="n">Pcs per stack</th><th class="n">Stacks across</th><th class="n">Rows</th><th class="n">Length (ft)</th><th class="n">Weight kg</th></tr></thead><tbody>`+
+ r.rows.slice().sort((x,y)=>(y.p.a*y.p.b)-(x.p.a*x.p.b)||y.w-x.w).map((x,i)=>`<tr><td>${i+1}</td><td><b>${esc(x.x.it.code)}</b><small>${esc(x.x.it.name)}</small></td><td class="n"><b>${fmt(x.x.qty)}</b></td><td class="n">${fmt(x.bundles)}<small>${x.p.qb} per bundle</small></td><td class="n">${fmt(x.perStack)}</td><td class="n">${x.per}<small>${Math.round(x.across)} mm side across</small></td><td class="n">${x.r}</td><td class="n">${(x.L/FT).toFixed(1)}</td><td class="n">${fmt(x.w)}</td></tr>`).join('')+
+ `</tbody></table></div><p class="muted">Space left: about ${Math.max(0,100-Math.round(r.pct))}%.</p><div class="row noprint"><button onclick="window.print()">🖨 Print</button><button data-wa="${k}">Copy for WhatsApp</button></div></div>`;});
+ S.last=P;return h;}
+
+function waText(r){return `Loading plan — ${r.v.name}\n`+r.rows.map((x,i)=>`${i+1}. ${x.x.it.code} ${x.x.it.name}: ${x.x.qty} pcs (${x.bundles} bundles)`).join('\n')+`\nLength used ${Math.round(r.pct)}%, about ${Math.round(r.wt)} kg`;}
+function draw(){$('#items').innerHTML=itemsHtml();$('#out').innerHTML=outHtml();
+ document.querySelectorAll('input.q').forEach(e=>e.onchange=()=>{const it=S.items[+e.dataset.i];S.all[it.code]=it;S.pick[it.code]=Math.max(0,Math.round(num(e.value)));draw();});
+ document.querySelectorAll('[data-wa]').forEach(b=>b.onclick=()=>{const t=waText(S.last.trucks[+b.dataset.wa]);navigator.clipboard?.writeText(t).then(()=>{b.textContent='Copied';},()=>alert(t));});}
+async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();$('#msg').textContent='Loading items…';
+ try{S.items=await rpc('dsp_items',{p_customer:c||null,p_q:q||null})||[];S.items.forEach(it=>{S.all[it.code]=S.all[it.code]||it;});$('#msg').textContent=S.items.length+' items'+(c?' for '+c:'')+'. Enter qty for the items going today.';}
+ catch(e){$('#msg').textContent='Could not load: '+e.message;}draw();}
+S.all={};
+(async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];$('#custList').innerHTML=(c||[]).map(x=>`<option value="${esc(x.customer)}">`).join('');$('#msg').textContent='Pick a customer to see the items sent to them.';}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
+$('#go').onclick=load;$('#cust').onchange=load;$('#q').onkeydown=e=>{if(e.key==='Enter')load();};
+</script></body></html>
