@@ -22,6 +22,7 @@ td input.q{width:100px;text-align:right;padding:6px 8px}tr.sel td{background:#ee
 .ok{color:var(--ok)}.amb{color:var(--amb)}.red{color:var(--red)}.mut{color:var(--mut)}
 .vbtn.on{background:var(--pr);color:#fff;border-color:var(--pr)}.warn{background:#fff3e0;border-left:4px solid #f08c00;padding:8px 12px;border-radius:8px;margin:8px 0;color:#7a3e00}
 .muted{color:var(--mut);font-size:12.5px}
+body.embed header{display:none}body.embed main{padding-top:8px}
 .sugg{display:none;position:absolute;left:0;right:0;top:100%;z-index:30;background:#fff;border:1px solid #cfd8dc;border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.15);max-height:50vh;overflow:auto;margin-top:2px}
 .sugg div{padding:11px 12px;border-bottom:1px solid var(--line);color:var(--ink);font-size:14px;font-weight:500;cursor:pointer}.sugg div:active,.sugg div:hover{background:#eef5fc}.sugg small{color:var(--mut);font-weight:400}
 #items{max-height:58vh;overflow:auto;border:1px solid var(--line);border-radius:10px}#items thead th{position:sticky;top:0;z-index:2}
@@ -113,6 +114,15 @@ const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth
 const dmy=s=>s?String(s).slice(0,10).split('-').reverse().join('-'):'';
 const store={get(){try{const x=JSON.parse(localStorage.getItem('vp.plan')||'null');return x&&x.date===today()?x.loads:{};}catch{return {};}},set(l){try{localStorage.setItem('vp.plan',JSON.stringify({date:today(),loads:l}));}catch{}}};
 S.loads=store.get();S.cust='';S.all={};
+// 16-12-2026: today's plan is also saved on the server, so the Report Portal (owner) can see it and other phones get the same plan
+let pushT=null;S.sync='';
+function dayPayload(){const out={};Object.keys(S.loads).forEach(c=>{const L=S.loads[c],list=listOf(c);if(!list.length)return;const P=plan(list);
+ const meta={};Object.entries(L.meta).forEach(([k,m])=>{meta[k]={code:m.code,name:m.name,customer:m.customer,stock:m.stock,wos:m.wos,spec:m.spec,used:m.used,avg_qty:m.avg_qty,inv:m.inv};});
+ out[c]={items:L.items,meta,trucks:P.trucks.map(r=>({vehicle:r.v.name,vid:r.v.id,pct:Math.round(r.pct),wt:Math.round(r.wt),items:r.rows.map(x=>({code:x.x.it.code,name:x.x.it.name,qty:x.x.qty,bundles:x.bundles}))}))};});return out;}
+function schedulePush(){clearTimeout(pushT);S.sync='Saving plan…';pushT=setTimeout(async()=>{try{await rpc('dsp_dayplan_save',{p_date:today(),p_day:dayPayload()});S.sync='Plan saved for the Report Portal '+new Date().toTimeString().slice(0,5);}catch(e){S.sync='Plan not saved to the server: '+e.message;}const el=$('#syncMsg');if(el)el.textContent=S.sync;},1500);}
+async function pullPlan(){if(Object.keys(S.loads).length)return;try{const d=await rpc('dsp_dayplan_get',{p_date:today()})||{};const L={};Object.entries(d).forEach(([c,v])=>{if(v&&v.items&&Object.keys(v.items).length)L[c]={items:v.items,meta:v.meta||{}};});if(Object.keys(L).length){S.loads=L;try{localStorage.setItem('vp.plan',JSON.stringify({date:today(),loads:L}));}catch{}S.sync='Plan loaded from the server';draw();}}catch(e){}}
+{const _set=store.set;store.set=l=>{_set(l);schedulePush();};}
+if(new URLSearchParams(location.search).has('embed'))document.body.classList.add('embed');
 
 // latest work order of the item: plan date, board (corrugation), box (gluing / stitching / punching)
 function prodInfo(it){const w=(it.wos||[])[0];if(!w)return null;const pend=w.need_box?Math.max(0,num(w.corr)-num(w.box)):0;
@@ -152,7 +162,7 @@ function dayHtml(){const D=dayRows();if(!D.length)return '';let n=0;
  D.flatMap(d=>d.P.trucks.map((r,k)=>`<tr><td>${++n}</td><td><b>${esc(d.c)}</b>${d.warn.length&&k===0?`<small class="red">${d.warn.map(esc).join(' · ')}</small>`:''}</td><td><b>${esc(r.v.name)}</b></td><td>${r.rows.map(x=>`${esc(x.x.it.code)} × ${fmt(x.x.qty)}`).join('<br>')}</td><td class="n">${fmt(r.rows.reduce((a,x)=>a+x.x.qty,0))}</td><td class="n">${fmt(r.wt)}</td><td class="n">${Math.round(r.pct)}%</td>
   <td class="noprint">${(()=>{const sh=S.sheets[planKey(d.c,k)];return sh?`<small class="${sh.status==='Loaded'?'ok':'amb'}"><b>${sh.status==='Loaded'?'✅ Loaded':'⏳ Loading'}</b>${sh.vehicle_no?' · '+esc(sh.vehicle_no):''}</small>`:'';})()}<button data-ent="${esc(d.c)}" data-k="${k}">📋 Loading entry</button> ${k===0?`<button data-edit="${esc(d.c)}">Edit</button> <button data-del="${esc(d.c)}">Remove</button>`:''}</td></tr>`)).join('')+
  `</tbody></table></div><div class="row noprint" style="margin-top:10px"><button class="pri" id="pDay">🖨 Day plan (A4 / PDF)</button><button class="pri" id="pSheets">🖨 Loading sheets (one per vehicle)</button><button id="clearDay">Clear today's plan</button></div>
- <p class="muted">To save as PDF: press print and choose "Save as PDF".</p></div>`;}
+ <p class="muted">To save as PDF: press print and choose "Save as PDF". <span id="syncMsg">${esc(S.sync)}</span></p></div>`;}
 
 // ---------- loading sheet: plant format; filled from the app entry when there is one ----------
 // Lines = lanes across the vehicle width (1..5). Goods go in one row across the lanes, then the next row in front of it, and so on.
@@ -263,7 +273,7 @@ async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();S.c
   if(!c&&S.items.length){const cs=[...new Set(S.items.map(x=>x.customer))];if(cs.length===1){S.cust=cs[0];}}
   $('#msg').textContent=S.items.length?S.items.length+' items'+(c?' for '+c:'')+(q?' matching "'+q+'"':'')+'. Enter qty for the items going today.':'No item found'+(q?' for "'+q+'"':'')+(c?' for this customer':'')+'. Try a shorter word, or clear the customer box.';}
  catch(e){$('#msg').textContent='Could not load: '+e.message;}draw();}
-(async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];S.custs=c||[];$('#msg').textContent='Pick a customer to see the items sent to them, or search an item.';draw();loadSheetList();}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
+(async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];S.custs=c||[];$('#msg').textContent='Pick a customer to see the items sent to them, or search an item.';draw();loadSheetList();pullPlan();}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
 // install as app (Android / desktop Chrome); iPhone: Share > Add to Home Screen
 let instEvt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instEvt=e;$('#instBtn').style.display='inline-block';});
 $('#instBtn').onclick=async()=>{if(!instEvt)return;instEvt.prompt();await instEvt.userChoice;instEvt=null;$('#instBtn').style.display='none';};
