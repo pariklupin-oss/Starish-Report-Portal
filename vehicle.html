@@ -21,9 +21,21 @@ td input.q{width:100px;text-align:right;padding:6px 8px}tr.sel td{background:#ee
 .ok{color:var(--ok)}.amb{color:var(--amb)}.red{color:var(--red)}.mut{color:var(--mut)}
 .vbtn.on{background:var(--pr);color:#fff;border-color:var(--pr)}.warn{background:#fff3e0;border-left:4px solid #f08c00;padding:8px 12px;border-radius:8px;margin:8px 0;color:#7a3e00}
 .muted{color:var(--mut);font-size:12.5px}
-@media print{header,.noprint{display:none!important}body{background:#fff}.card{box-shadow:none;border:1px solid #ccc}}
+.sheet{display:none}
+#printArea{display:none}
+@page{size:A4;margin:9mm}
+@media print{header,.noprint{display:none!important}body{background:#fff}.card{box-shadow:none;border:1px solid #ccc}
+ body.printing main{display:none!important}body.printing #printArea{display:block}
+ .sheet{display:block;page-break-after:always;font:11.5px/1.35 Arial,sans-serif;color:#000}.sheet:last-child{page-break-after:auto}
+ .sh-top{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:6px}.sh-top h3{margin:0;font-size:16px}.plan{font-size:10px;color:#444}
+ .sh-l2{display:flex;justify-content:space-between;margin:4px 0 6px}
+ table.st{width:100%;border-collapse:collapse;margin:0 0 8px}table.st th,table.st td{border:1px solid #000;padding:5px 4px;text-align:center;vertical-align:middle;background:#fff;color:#000;white-space:normal}
+ table.st th{font-weight:700;font-size:10.5px}table.st td.pl{text-align:left}table.st small{display:block;font-size:9.5px;color:#333}
+ .sh-ft{display:flex;justify-content:space-between;gap:20px;margin-top:8px;line-height:1.9}
+ .sh-sign{display:flex;justify-content:space-between;margin-top:40px;border-top:0}.sh-sign span{border-top:1px solid #000;padding-top:3px;min-width:150px;text-align:center}
+ .sheet.day table.st td{font-size:10.5px}}
 </style></head><body>
-<header><h1>Vehicle Planner</h1><p>Pick the customer, enter the quantity for each item, and get the right vehicle and a loading sheet before loading starts.</p></header>
+<header><h1>Vehicle Planner</h1><p>Pick the customer, enter the qty for each item, and get the right vehicle, the loading sheet and the day plan.</p></header>
 <main>
 <div class="card noprint"><h2>1. Customer and items</h2>
  <div class="row"><label>Customer<input id="cust" list="custList" placeholder="Type customer name"><datalist id="custList"></datalist></label>
@@ -32,6 +44,7 @@ td input.q{width:100px;text-align:right;padding:6px 8px}tr.sel td{background:#ee
  <div class="wrap" id="items"></div></div>
 <div id="out"></div>
 </main>
+<div id="printArea"></div>
 <script>
 const URL_='https://axgyeppfrcmhwrpxztvv.supabase.co/rest/v1/rpc/',KEY_='sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT';
 const rpc=async(fn,b)=>{const r=await fetch(URL_+fn,{method:'POST',headers:{apikey:KEY_,Authorization:'Bearer '+KEY_,'Content-Type':'application/json'},body:JSON.stringify(b||{})});const t=await r.text();const j=t?JSON.parse(t):null;if(!r.ok)throw Error((j&&j.message)||('Server error '+r.status));return j;};
@@ -82,37 +95,88 @@ function plan(list){const vs=S.veh.slice().sort((a,b)=>cap(a)-cap(b));const all=
   if(!take.length)break;trucks.push(layout(take,big));rest=rest.filter(x=>x.qty>0);}
  return {all,trucks,split:true};}
 
-function itemsHtml(){if(!S.items.length)return '<p class="muted">No items. Pick a customer or search an item.</p>';
- return `<table><thead><tr><th>Item</th><th>Size (box / board)</th><th class="n">FG stock</th><th class="n">Usual qty</th><th>Went before in</th><th class="n">Qty to send</th></tr></thead><tbody>`+S.items.map((it,i)=>{const p=piece(it),s=it.spec||{};
-  const used=it.used?Object.entries(it.used).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<span class="chip">${esc(k)} ×${n}</span>`).join(''):'<span class="mut">—</span>';
+
+// ---------- v2 (16-12-2026): production status per item, day plan for many customers, loading sheet + A4 day plan print ----------
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
+const dmy=s=>s?String(s).slice(0,10).split('-').reverse().join('-'):'';
+const store={get(){try{const x=JSON.parse(localStorage.getItem('vp.plan')||'null');return x&&x.date===today()?x.loads:{};}catch{return {};}},set(l){try{localStorage.setItem('vp.plan',JSON.stringify({date:today(),loads:l}));}catch{}}};
+S.loads=store.get();S.cust='';S.all={};
+
+// latest work order of the item: plan date, board (corrugation), box (gluing / stitching / punching)
+function prodInfo(it){const w=(it.wos||[])[0];if(!w)return null;const pend=w.need_box?Math.max(0,num(w.corr)-num(w.box)):0;
+ return {w,more:(it.wos||[]).length-1,pend,ready:w.need_box?num(w.box):(w.need_print?num(w.printed):num(w.corr))};}
+
+function itemsHtml(){if(!S.items.length)return '<p class="muted">No items. Pick a customer or search an item.</p>';const pick=(S.loads[S.cust]||{}).items||{};
+ return `<table><thead><tr><th>Item</th><th>Size (box / board)</th><th>Plan date</th><th class="n">Board made<small style="color:#cfd8dc">corrugation</small></th><th class="n">Box made</th><th class="n">FG stock</th><th class="n">Usual qty</th><th>Went before in</th><th class="n">Qty to send</th></tr></thead><tbody>`+S.items.map((it,i)=>{const p=piece(it),s=it.spec||{},pi=prodInfo(it);
+  const used=it.used?Object.entries(it.used).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<span class="chip">${esc(k)} ×${n}</span>`).join(' '):'<span class="mut">—</span>';
   const size=p?`${esc(s.l||'')}${s.w?'×'+esc(s.w):''}${s.h?'×'+esc(s.h):''} mm · ${esc(s.ply||'')} ply<small>${p.how} ${Math.round(p.a)}×${Math.round(p.b)} mm · ${p.qb}/bundle · ${p.wt.toFixed(2)} kg${p.estWt?' (est.)':''}</small>`:'<span class="red">Size not in system yet</span>';
-  return `<tr class="${S.pick[it.code]>0?'sel':''}"><td><b>${esc(it.code)}</b><small>${esc(it.name)}</small></td><td>${size}</td><td class="n">${it.stock!=null?fmt(it.stock):'—'}</td><td class="n">${it.avg_qty?fmt(it.avg_qty):'—'}<small>${it.inv||0} invoices</small></td><td>${used}</td>
-  <td class="n"><input class="q" type="number" min="0" inputmode="numeric" data-i="${i}" value="${S.pick[it.code]||''}" placeholder="0"></td></tr>`;}).join('')+'</tbody></table>';}
+  const pd=pi?`${dmy(pi.w.date)}<small>WO ${esc(pi.w.wo)}${pi.more>0?' · +'+pi.more+' more':''}${pi.w.closed?' · closed':''}</small>`:'<span class="mut">No plan in 30 days</span>';
+  const bd=pi?`${fmt(pi.w.corr)}<small>${fmt(pi.w.boards)} boards · plan ${fmt(pi.w.plan)}</small>`:'—';
+  const bx=!pi?'—':pi.w.need_box?(num(pi.w.box)>0?`<b>${fmt(pi.w.box)}</b>`:'')+(pi.pend>0?`<small class="red"><b>Pending ${fmt(pi.pend)}</b></small>`:(num(pi.w.box)>0?'':'<span class="red"><b>Pending</b></span>')):'<span class="mut">No box process</span>';
+  return `<tr class="${pick[it.code]>0?'sel':''}"><td><b>${esc(it.code)}</b><small>${esc(it.name)}</small></td><td>${size}</td><td>${pd}</td><td class="n">${bd}</td><td class="n">${bx}</td><td class="n">${it.stock!=null?fmt(it.stock):'—'}</td><td class="n">${it.avg_qty?fmt(it.avg_qty):'—'}<small>${it.inv||0} invoices</small></td><td>${used}</td>
+  <td class="n"><input class="q" type="number" min="0" inputmode="numeric" data-i="${i}" value="${pick[it.code]||''}" placeholder="0"></td></tr>`;}).join('')+'</tbody></table>';}
 
-function outHtml(){const list=Object.entries(S.pick).filter(([c,q])=>q>0).map(([c,q])=>({it:S.all[c],qty:q})).filter(x=>x.it);
- if(!list.length)return '';const P=plan(list),tr=P.trucks,noSize=list.filter(x=>!piece(x.it));
+function listOf(c){const L=S.loads[c];if(!L)return [];return Object.entries(L.items).filter(([k,q])=>q>0).map(([k,q])=>({it:L.meta[k],qty:q})).filter(x=>x.it);}
+function warnOf(list){return list.map(x=>{const pi=prodInfo(x.it),st=x.it.stock;const avail=Math.max(num(st),0)+(pi?pi.ready:0);
+  if(pi&&pi.w.need_box&&pi.pend>0&&x.qty>num(st))return `${x.it.code}: box pending ${fmt(pi.pend)}`;if(st!=null&&!pi&&x.qty>num(st))return `${x.it.code}: FG stock only ${fmt(st)}`;return null;}).filter(Boolean);}
+
+function custPlanHtml(){const c=S.cust,list=listOf(c);if(!c||!list.length)return '';const P=plan(list),tr=P.trucks,noSize=list.filter(x=>!piece(x.it)),warn=warnOf(list);
  let h='';if(noSize.length)h+=`<div class="warn"><b>Size missing for:</b> ${noSize.map(x=>esc(x.it.code)).join(', ')}. These are left out of the vehicle check.</div>`;
- const totW=list.reduce((a,x)=>{const p=piece(x.it);return a+(p?p.wt*x.qty:0)},0);
- h+=`<div class="card rec ${P.split?'split':''}"><h2>2. Suggested vehicle</h2>`+(tr.length?`<div class="big">${P.split?tr.length+' vehicles: ':''}${tr.map(r=>esc(r.v.name)).join(' + ')}</div>
+ if(warn.length)h+=`<div class="warn"><b>Check before loading:</b> ${warn.map(esc).join(' · ')}</div>`;
+ h+=`<div class="card rec ${P.split?'split':''}"><h2>2. Suggested vehicle — ${esc(c)}</h2>`+(tr.length?`<div class="big">${P.split?tr.length+' vehicles: ':''}${tr.map(r=>esc(r.v.name)).join(' + ')}</div>
   <p>${tr.map(r=>`${esc(r.v.name)}: <b>${Math.round(r.pct)}%</b> full${r.wpct!=null?`, ${Math.round(r.wpct)}% of load limit`:''}, ${fmt(r.wt)} kg`).join('<br>')}</p>`:'<p class="red">No vehicle can take these items. Check the sizes.</p>')+
-  `<p class="muted">Total ${fmt(list.reduce((a,x)=>a+x.qty,0))} pcs · about ${fmt(totW)} kg. Sizes, bundle qty and box weight come from the ERP BOM master. Vehicle capacity is the practical load seen in past dispatches.</p></div>`;
- h+=`<div class="card noprint"><h2>All vehicles</h2><div class="wrap"><table><thead><tr><th>Vehicle</th><th>Inside size (ft)</th><th>Length used</th><th class="n">Weight</th><th>Result</th></tr></thead><tbody>`+P.all.map(r=>{const p=r.pct,c=r.bad.length||p>100?'red':p>90?'amb':'ok';
-  return `<tr><td><b>${esc(r.v.name)}</b></td><td>${r.v.l_ft} × ${r.v.w_ft} × ${r.v.h_ft}</td><td><div class="bar"><i style="width:${Math.min(p,100)}%;background:${c==='red'?'#d32f2f':c==='amb'?'#f08c00':'#43a047'}"></i></div><small>${Math.round(p)}% of practical load</small></td><td class="n">${fmt(r.wt)} kg${r.wpct!=null?`<small>${Math.round(r.wpct)}% of ${fmt(pl(r.v))} kg</small>`:''}</td>
-  <td class="${c}">${r.bad.length?'Item too big':p>100?'Does not fit':p>90?'Fits (tight)':'Fits'}</td></tr>`;}).join('')+'</tbody></table></div></div>';
- tr.forEach((r,k)=>{h+=`<div class="card"><h2>3. Loading sheet ${tr.length>1?'— vehicle '+(k+1)+' ':''}(${esc(r.v.name)})</h2><p class="muted">Load in this order from the cabin side: largest and heaviest first. Bundles stand on the vehicle floor in stacks; stacks are placed across the width in rows.</p>
- <div class="wrap"><table><thead><tr><th>#</th><th>Item</th><th class="n">Qty</th><th class="n">Bundles</th><th class="n">Pcs per stack</th><th class="n">Stacks across</th><th class="n">Rows</th><th class="n">Length (ft)</th><th class="n">Weight kg</th></tr></thead><tbody>`+
- r.rows.slice().sort((x,y)=>(y.p.a*y.p.b)-(x.p.a*x.p.b)||y.w-x.w).map((x,i)=>`<tr><td>${i+1}</td><td><b>${esc(x.x.it.code)}</b><small>${esc(x.x.it.name)}</small></td><td class="n"><b>${fmt(x.x.qty)}</b></td><td class="n">${fmt(x.bundles)}<small>${x.p.qb} per bundle</small></td><td class="n">${fmt(x.perStack)}</td><td class="n">${x.per}<small>${Math.round(x.across)} mm side across</small></td><td class="n">${x.r}</td><td class="n">${(x.L/FT).toFixed(1)}</td><td class="n">${fmt(x.w)}</td></tr>`).join('')+
- `</tbody></table></div><p class="muted">Space left: about ${Math.max(0,100-Math.round(r.pct))}%.</p><div class="row noprint"><button onclick="window.print()">🖨 Print</button><button data-wa="${k}">Copy for WhatsApp</button></div></div>`;});
- S.last=P;return h;}
+  `<p class="muted">Vehicle capacity is the practical load seen in past dispatches. Sizes, bundle qty and box weight come from the ERP BOM master. This customer is saved in today's plan below.</p></div>`;
+ h+=`<div class="card noprint"><h2>All vehicles</h2><div class="wrap"><table><thead><tr><th>Vehicle</th><th>Inside size (ft)</th><th>Load used</th><th class="n">Weight</th><th>Result</th></tr></thead><tbody>`+P.all.map(r=>{const p=r.pct,cl=r.bad.length||p>100?'red':p>90?'amb':'ok';
+  return `<tr><td><b>${esc(r.v.name)}</b></td><td>${r.v.l_ft} × ${r.v.w_ft} × ${r.v.h_ft}</td><td><div class="bar"><i style="width:${Math.min(p,100)}%;background:${cl==='red'?'#d32f2f':cl==='amb'?'#f08c00':'#43a047'}"></i></div><small>${Math.round(p)}% of practical load</small></td><td class="n">${fmt(r.wt)} kg${r.wpct!=null?`<small>${Math.round(r.wpct)}% of ${fmt(pl(r.v))} kg</small>`:''}</td>
+  <td class="${cl}">${r.bad.length?'Item too big':p>100?'Does not fit':p>90?'Fits (tight)':'Fits'}</td></tr>`;}).join('')+'</tbody></table></div></div>';
+ return h;}
 
-function waText(r){return `Loading plan — ${r.v.name}\n`+r.rows.map((x,i)=>`${i+1}. ${x.x.it.code} ${x.x.it.name}: ${x.x.qty} pcs (${x.bundles} bundles)`).join('\n')+`\nLength used ${Math.round(r.pct)}%, about ${Math.round(r.wt)} kg`;}
-function draw(){$('#items').innerHTML=itemsHtml();$('#out').innerHTML=outHtml();
- document.querySelectorAll('input.q').forEach(e=>e.onchange=()=>{const it=S.items[+e.dataset.i];S.all[it.code]=it;S.pick[it.code]=Math.max(0,Math.round(num(e.value)));draw();});
- document.querySelectorAll('[data-wa]').forEach(b=>b.onclick=()=>{const t=waText(S.last.trucks[+b.dataset.wa]);navigator.clipboard?.writeText(t).then(()=>{b.textContent='Copied';},()=>alert(t));});}
-async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();$('#msg').textContent='Loading items…';
- try{S.items=await rpc('dsp_items',{p_customer:c||null,p_q:q||null})||[];S.items.forEach(it=>{S.all[it.code]=S.all[it.code]||it;});$('#msg').textContent=S.items.length+' items'+(c?' for '+c:'')+'. Enter qty for the items going today.';}
+// whole day: every customer in the plan with its vehicles
+function dayRows(){return Object.keys(S.loads).filter(c=>listOf(c).length).map(c=>{const list=listOf(c),P=plan(list);return {c,list,P,warn:warnOf(list)};});}
+function dayHtml(){const D=dayRows();if(!D.length)return '';let n=0;
+ return `<div class="card"><h2>3. Today's dispatch plan (${dmy(today())})</h2><div class="wrap"><table><thead><tr><th>#</th><th>Customer</th><th>Vehicle</th><th>Items</th><th class="n">Pcs</th><th class="n">Weight kg</th><th class="n">Full</th><th class="noprint"></th></tr></thead><tbody>`+
+ D.flatMap(d=>d.P.trucks.map((r,k)=>`<tr><td>${++n}</td><td><b>${esc(d.c)}</b>${d.warn.length&&k===0?`<small class="red">${d.warn.map(esc).join(' · ')}</small>`:''}</td><td><b>${esc(r.v.name)}</b></td><td>${r.rows.map(x=>`${esc(x.x.it.code)} × ${fmt(x.x.qty)}`).join('<br>')}</td><td class="n">${fmt(r.rows.reduce((a,x)=>a+x.x.qty,0))}</td><td class="n">${fmt(r.wt)}</td><td class="n">${Math.round(r.pct)}%</td>
+  <td class="noprint">${k===0?`<button data-edit="${esc(d.c)}">Edit</button> <button data-del="${esc(d.c)}">Remove</button>`:''}</td></tr>`)).join('')+
+ `</tbody></table></div><div class="row noprint" style="margin-top:10px"><button class="pri" id="pDay">🖨 Day plan (A4 / PDF)</button><button class="pri" id="pSheets">🖨 Loading sheets (one per vehicle)</button><button id="clearDay">Clear today's plan</button></div>
+ <p class="muted">To save as PDF: press print and choose "Save as PDF".</p></div>`;}
+
+// ---------- print: loading sheet in the plant format, and A4 day plan ----------
+function sheetHtml(c,r,k,tot){const rows=r.rows.slice().sort((x,y)=>(y.p.a*y.p.b)-(x.p.a*x.p.b)||y.w-x.w);const blank=(n,cells)=>Array.from({length:n},()=>`<tr>${cells}</tr>`).join('');
+ const t1=rows.map((x,i)=>`<tr><td>${i+1}</td><td class="pl">${esc(x.x.it.code)}<br><small>${esc(x.x.it.name)}</small></td><td></td><td></td><td></td><td></td><td></td><td><b>${fmt(x.bundles)}</b> bdl</td></tr>`).join('')+blank(Math.max(0,8-rows.length),'<td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>');
+ const t2=rows.map((x,i)=>{const full=Math.floor(x.x.qty/x.p.qb),loose=x.x.qty-full*x.p.qb;return `<tr><td>${i+1}</td><td class="pl">${esc(x.x.it.code)}</td><td>${fmt(full)} × ${x.p.qb}${loose?' + '+loose:''}</td><td><b>${fmt(x.x.qty)}</b></td><td>${x.p.wt.toFixed(3)}</td><td>${fmt(x.w)}</td></tr>`;}).join('')+blank(Math.max(0,4-rows.length),'<td>&nbsp;</td><td></td><td>×</td><td></td><td></td><td></td>');
+ return `<div class="sheet"><div class="sh-top"><h3>VEHICLE LOADING SHEET</h3><div>DATE: <b>${dmy(today())}</b><br>VEHICLE: ____________________ <span class="plan">(plan: ${esc(r.v.name)}${tot>1?', vehicle '+(k+1)+' of '+tot:''})</span></div></div>
+ <div class="sh-l2"><div>CUSTOMER NAME: <b>${esc(c)}</b></div><div>FREIGHT CHARGES: Rs ____________</div></div>
+ <table class="st"><thead><tr><th>S.NO</th><th>PRODUCT</th><th>LINE 1</th><th>LINE 2</th><th>LINE 3</th><th>LINE 4</th><th>LINE 5</th><th>TOTAL</th></tr></thead><tbody>${t1}</tbody></table>
+ <table class="st"><thead><tr><th>S.NO</th><th>PRODUCT</th><th>No of BUNDLES</th><th>TOTAL QNTY</th><th>WEIGHT PER UNIT</th><th>TOTAL WEIGHT (Kgs)</th></tr></thead><tbody>${t2}<tr><td></td><td class="pl"><b>Total</b></td><td><b>${fmt(rows.reduce((a,x)=>a+x.bundles,0))}</b></td><td><b>${fmt(rows.reduce((a,x)=>a+x.x.qty,0))}</b></td><td></td><td><b>${fmt(r.wt)}</b></td></tr></tbody></table>
+ <div class="sh-ft"><div>INVOICE No. ________ Dt ____/____<br>IN TIME ____________<br>TRANSPORT NAME: ______________<br>TRANSPORT AMOUNT: ____________<br>VEHICLE FEET: <b>${esc(r.v.name)}</b> (planned)</div>
+ <div>LOADING SLIP WEIGHT: <b>${fmt(r.wt)} kg</b> (planned)<br>WEIGHMENT WEIGHT: ____________<br>DIFFERENCE WEIGHT: ________ ______ %<br>Total Check ☐ ☐<br>Weight Check ☐ ☐<br>Photo Check ☐ ☐</div></div>
+ <div class="sh-sign"><span>LOADING INCHARGE</span><span>DRIVER</span><span>ACCOUNTS</span></div></div>`;}
+
+function dayPrintHtml(){const D=dayRows();let n=0,pc=0,wt=0,veh=0;const body=D.flatMap(d=>d.P.trucks.map((r,k)=>{veh++;const q=r.rows.reduce((a,x)=>a+x.x.qty,0);pc+=q;wt+=r.wt;
+  return `<tr><td>${++n}</td><td class="pl"><b>${esc(d.c)}</b>${d.warn.length&&k===0?`<br><small>⚠ ${d.warn.map(esc).join(' · ')}</small>`:''}</td><td><b>${esc(r.v.name)}</b></td><td class="pl">${r.rows.map(x=>`${esc(x.x.it.code)} ${esc(String(x.x.it.name||'').slice(0,34))} — <b>${fmt(x.x.qty)}</b> (${fmt(x.bundles)} bdl)`).join('<br>')}</td><td>${fmt(q)}</td><td>${fmt(r.wt)}</td><td>${Math.round(r.pct)}%</td><td></td></tr>`;})).join('');
+ return `<div class="sheet day"><div class="sh-top"><h3>DISPATCH PLAN</h3><div>DATE: <b>${dmy(today())}</b></div></div>
+ <table class="st"><thead><tr><th>#</th><th>Customer</th><th>Vehicle</th><th>Items — qty (bundles)</th><th>Pcs</th><th>Weight kg</th><th>Full</th><th>Vehicle no / remark</th></tr></thead><tbody>${body}
+ <tr><td></td><td class="pl"><b>Total: ${D.length} customers, ${veh} vehicles</b></td><td></td><td></td><td><b>${fmt(pc)}</b></td><td><b>${fmt(wt)}</b></td><td></td><td></td></tr></tbody></table>
+ <div class="sh-sign"><span>DISPATCH MANAGER</span><span>PLANT HEAD</span></div></div>`;}
+
+function doPrint(html){$('#printArea').innerHTML=html;document.body.classList.add('printing');setTimeout(()=>{window.print();},50);}
+window.addEventListener('afterprint',()=>{document.body.classList.remove('printing');$('#printArea').innerHTML='';});
+
+function draw(){$('#items').innerHTML=itemsHtml();$('#out').innerHTML=custPlanHtml()+dayHtml();
+ document.querySelectorAll('input.q').forEach(e=>e.onchange=()=>{const it=S.items[+e.dataset.i],c=S.cust||it.customer||'Other';S.cust=c;const L=S.loads[c]=S.loads[c]||{items:{},meta:{}};
+  const q=Math.max(0,Math.round(num(e.value)));if(q>0){L.items[it.code]=q;L.meta[it.code]=it;}else{delete L.items[it.code];delete L.meta[it.code];}if(!Object.keys(L.items).length)delete S.loads[c];store.set(S.loads);draw();});
+ document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{$('#cust').value=b.dataset.edit;$('#q').value='';load();window.scrollTo({top:0,behavior:'smooth'});});
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{if(confirm('Remove '+b.dataset.del+' from today\'s plan?')){delete S.loads[b.dataset.del];store.set(S.loads);draw();}});
+ if($('#pDay'))$('#pDay').onclick=()=>doPrint(dayPrintHtml());
+ if($('#pSheets'))$('#pSheets').onclick=()=>doPrint(dayRows().flatMap(d=>d.P.trucks.map((r,k)=>sheetHtml(d.c,r,k,d.P.trucks.length))).join(''));
+ if($('#clearDay'))$('#clearDay').onclick=()=>{if(confirm('Clear the whole plan for today?')){S.loads={};store.set(S.loads);draw();}};}
+
+async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();S.cust=c;$('#msg').textContent='Loading items…';
+ try{S.items=await rpc('dsp_items',{p_customer:c||null,p_q:q||null})||[];
+  if(!c&&S.items.length){const cs=[...new Set(S.items.map(x=>x.customer))];if(cs.length===1){S.cust=cs[0];}}
+  $('#msg').textContent=S.items.length?S.items.length+' items'+(c?' for '+c:'')+(q?' matching "'+q+'"':'')+'. Enter qty for the items going today.':'No item found'+(q?' for "'+q+'"':'')+(c?' for this customer':'')+'. Try a shorter word, or clear the customer box.';}
  catch(e){$('#msg').textContent='Could not load: '+e.message;}draw();}
-S.all={};
-(async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];$('#custList').innerHTML=(c||[]).map(x=>`<option value="${esc(x.customer)}">`).join('');$('#msg').textContent='Pick a customer to see the items sent to them.';}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
+(async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];$('#custList').innerHTML=(c||[]).map(x=>`<option value="${esc(x.customer)}">`).join('');$('#msg').textContent='Pick a customer to see the items sent to them, or search an item.';draw();}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
 $('#go').onclick=load;$('#cust').onchange=load;$('#q').onkeydown=e=>{if(e.key==='Enter')load();};
+
 </script></body></html>
