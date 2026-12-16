@@ -16,6 +16,9 @@ button.pri{background:var(--pr);border-color:var(--pr);color:#fff}button:disable
 .wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}th{background:#263238;color:#fff;text-align:left;padding:8px;white-space:nowrap}
 td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}td small{display:block;color:var(--mut);font-size:11.5px}.n{text-align:right;white-space:nowrap}
 td input.q{width:100px;text-align:right;padding:6px 8px}tr.sel td{background:#eef5fc}
+.stepbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:8px 2px}.stepbar b{font-size:14px}
+td.ck{width:34px;text-align:center}td.ck input{width:20px;height:20px}tr.pk{cursor:pointer}
+.qlist td{font-size:14px}.qlist td input.q{width:120px;font-size:16px}
 .chip{display:inline-block;border-radius:8px;padding:1px 7px;font-size:11.5px;font-weight:700;background:#eceff1;color:#37474f;margin:1px 2px 1px 0}
 .rec{border-left:5px solid var(--ok)}.rec.split{border-left-color:var(--amb)}.big{font-size:22px;font-weight:800}
 .bar{height:10px;background:#e8edf1;border-radius:6px;overflow:hidden;min-width:90px}.bar i{display:block;height:100%}
@@ -52,7 +55,7 @@ button.mini{padding:5px 10px;font-size:12.5px}.efoot{margin-top:6px}.efoot label
  <div class="row"><label style="position:relative">Customer<input id="cust" autocomplete="off" placeholder="Type 2-3 letters of customer name"><div id="custBox" class="sugg"></div></label>
  <label>Or search any item<input id="q" placeholder="Item code or name"></label><button id="go" class="pri">Show items</button></div>
  <p class="muted" id="msg">Loading…</p>
- <div class="row" style="margin:0 0 8px"><label style="flex:2">Filter this list<input id="fq" placeholder="Type part of item name or code"></label><label style="flex-direction:row;align-items:center;gap:6px;color:var(--ink);flex:1"><input type="checkbox" id="fonly" checked>Only items planned in last 30 days or in FG stock</label></div>
+ <div class="row" id="frow" style="margin:0 0 8px"><label style="flex:2">Filter this list<input id="fq" placeholder="Type part of item name or code"></label><label style="flex-direction:row;align-items:center;gap:6px;color:var(--ink);flex:1"><input type="checkbox" id="fonly" checked>Only items planned in last 30 days or in FG stock</label></div>
  <div class="wrap" id="items"></div></div>
 <div id="out"></div>
 </main>
@@ -128,17 +131,29 @@ if(new URLSearchParams(location.search).has('embed'))document.body.classList.add
 function prodInfo(it){const w=(it.wos||[])[0];if(!w)return null;const pend=w.need_box?Math.max(0,num(w.corr)-num(w.box)):0;
  return {w,more:(it.wos||[]).length-1,pend,ready:w.need_box?num(w.box):(w.need_print?num(w.printed):num(w.corr))};}
 
-function itemsHtml(){if(!S.items.length)return '<p class="muted" style="padding:8px">No items. Pick a customer or search an item.</p>';const pick=(S.loads[S.cust]||{}).items||{};
- const fq=(S.fq||'').trim().toLowerCase(),only=S.only!==false;const vis=S.items.map((it,i)=>[it,i]).filter(([it])=>(!fq||(it.code+' '+it.name).toLowerCase().includes(fq))&&(!only||pick[it.code]>0||(it.wos&&it.wos.length)||num(it.stock)>0));
+// customer name groups: "Shivyaa Autopack Pvt Ltd ( s)" and "Shivyaa Autopack Pvt.Ltd (Hosur)" -> one customer "Shivyaa Autopack"
+const cgKey=n=>String(n||'').toLowerCase().replace(/\(.*?\)/g,' ').replace(/[^a-z0-9&]+/g,' ').replace(/(\s+(pvt|private|ltd|limited|llp|inc|co|company))+\s*$/,'').trim();
+const cgName=n=>{const t=String(n||'').replace(/\(.*?\)/g,' ').replace(/[^A-Za-z0-9&]+/g,' ').trim().split(' '),k=cgKey(n).split(' ').length;return t.slice(0,k).join(' ');};
+function groupCusts(L){const G={};(L||[]).forEach(x=>{const k=cgKey(x.customer);const g=G[k]=G[k]||{customer:cgName(x.customer),invoices:0,names:[]};g.invoices+=num(x.invoices);g.names.push(x.customer);});return Object.values(G).sort((a,b)=>b.invoices-a.invoices);}
+const custOf=it=>S.cust||cgName(it.customer)||'Other';
+// Step 1: tick all items going today. Step 2: enter qty only (no production details)
+function itemsHtml(){if(!S.items.length)return '<p class="muted" style="padding:8px">No items. Pick a customer or search an item.</p>';
+ const sel=S.sel||(S.sel=new Set()),pick=(S.loads[S.cust]||{}).items||{};
+ if(S.step==='qty'){const L=S.items.map((it,i)=>[it,i]).filter(([it])=>sel.has(it.code));
+  return `<div class="stepbar"><button id="stBack">← Back: select items</button><b>Step 2 of 2 · Enter qty (${L.length} items)</b><span class="muted">Qty saves by itself</span></div>`+
+  (L.length?`<table class="qlist"><thead><tr><th>Item</th><th class="n">Qty to send</th><th></th></tr></thead><tbody>`+L.map(([it,i])=>`<tr class="${pick[it.code]>0?'sel':''}"><td><b>${esc(it.code)}</b><small>${esc(it.name)}</small></td><td class="n"><input class="q" type="number" min="0" inputmode="numeric" data-i="${i}" value="${pick[it.code]||''}" placeholder="0"></td><td class="n"><button data-unsel="${esc(it.code)}" title="Remove">✕</button></td></tr>`).join('')+'</tbody></table>':'<p class="muted" style="padding:8px">No item selected. Go back and tick the items.</p>');}
+ return pickHtml(sel,pick);}
+function pickHtml(sel,pick){
+ const fq=(S.fq||'').trim().toLowerCase(),only=S.only!==false;const vis=S.items.map((it,i)=>[it,i]).filter(([it])=>(!fq||(it.code+' '+it.name).toLowerCase().includes(fq))&&(!only||pick[it.code]>0||sel.has(it.code)||(it.wos&&it.wos.length)||num(it.stock)>0));
  if(!vis.length)return `<p class="muted" style="padding:8px">No item matches. ${only?'Untick "Only items planned…" to see all '+S.items.length+' items.':''}</p>`;
- return `<table><thead><tr><th>Item</th><th>Size (box / board)</th><th>Plan date</th><th class="n">Board made<small style="color:#cfd8dc">corrugation</small></th><th class="n">Box made</th><th class="n">FG stock</th><th class="n">Usual qty</th><th>Went before in</th><th class="n">Qty to send</th></tr></thead><tbody>`+vis.map(([it,i])=>{const p=piece(it),s=it.spec||{},pi=prodInfo(it);
+ const allOn=vis.length&&vis.every(([it])=>sel.has(it.code));
+ return `<div class="stepbar"><b>Step 1 of 2 · Tick all items going today</b><span><button id="stNext" class="pri" ${sel.size?'':'disabled'}>Next: enter qty (${sel.size}) →</button></span></div><table><thead><tr><th class="ck"><input type="checkbox" id="ckAll" title="Select all shown" ${allOn?'checked':''}></th><th>Item</th><th>Size (box / board)</th><th>Plan date</th><th class="n">Board made<small style="color:#cfd8dc">corrugation</small></th><th class="n">Box made</th><th class="n">FG stock</th><th class="n">Usual qty</th><th>Went before in</th></tr></thead><tbody>`+vis.map(([it,i])=>{const p=piece(it),s=it.spec||{},pi=prodInfo(it);
   const used=it.used?Object.entries(it.used).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<span class="chip">${esc(k)} ×${n}</span>`).join(' '):'<span class="mut">—</span>';
   const size=p?`${esc(s.l||'')}${s.w?'×'+esc(s.w):''}${s.h?'×'+esc(s.h):''} mm · ${esc(s.ply||'')} ply<small>${p.how} ${Math.round(p.a)}×${Math.round(p.b)} mm · ${p.qb}/bundle · ${p.wt.toFixed(2)} kg${p.estWt?' (est.)':''}</small>`:'<span class="red">Size not in system yet</span>';
   const pd=pi?`${dmy(pi.w.date)}<small>WO ${esc(pi.w.wo)}${pi.more>0?' · +'+pi.more+' more':''}${pi.w.closed?' · closed':''}</small>`:'<span class="mut">No plan in 30 days</span>';
   const bd=pi?`${fmt(pi.w.corr)}<small>${fmt(pi.w.boards)} boards · plan ${fmt(pi.w.plan)}</small>`:'—';
   const bx=!pi?'—':pi.w.need_box?(num(pi.w.box)>0?`<b>${fmt(pi.w.box)}</b>`:'')+(pi.pend>0?`<small class="red"><b>Pending ${fmt(pi.pend)}</b></small>`:(num(pi.w.box)>0?'':'<span class="red"><b>Pending</b></span>')):'<span class="mut">No box process</span>';
-  return `<tr class="${pick[it.code]>0?'sel':''}"><td><b>${esc(it.code)}</b><small>${esc(it.name)}</small></td><td>${size}</td><td>${pd}</td><td class="n">${bd}</td><td class="n">${bx}</td><td class="n">${it.stock!=null?fmt(it.stock):'—'}</td><td class="n">${it.avg_qty?fmt(it.avg_qty):'—'}<small>${it.inv||0} invoices</small></td><td>${used}</td>
-  <td class="n"><input class="q" type="number" min="0" inputmode="numeric" data-i="${i}" value="${pick[it.code]||''}" placeholder="0"></td></tr>`;}).join('')+'</tbody></table>';}
+  return `<tr class="pk ${sel.has(it.code)?'sel':''}" data-pk="${esc(it.code)}"><td class="ck"><input type="checkbox" data-ck="${esc(it.code)}" ${sel.has(it.code)?'checked':''}></td><td><b>${esc(it.code)}</b><small>${esc(it.name)}</small></td><td>${size}</td><td>${pd}</td><td class="n">${bd}</td><td class="n">${bx}</td><td class="n">${it.stock!=null?fmt(it.stock):'—'}</td><td class="n">${it.avg_qty?fmt(it.avg_qty):'—'}<small>${it.inv||0} invoices</small></td><td>${used}</td></tr>`;}).join('')+'</tbody></table>';}
 
 function listOf(c){const L=S.loads[c];if(!L)return [];return Object.entries(L.items).filter(([k,q])=>q>0).map(([k,q])=>({it:L.meta[k],qty:q})).filter(x=>x.it);}
 function warnOf(list){return list.map(x=>{const pi=prodInfo(x.it),st=x.it.stock;const avail=Math.max(num(st),0)+(pi?pi.ready:0);
@@ -256,9 +271,18 @@ window.addEventListener('afterprint',()=>{document.body.classList.remove('printi
 function sbarHtml(){const c=S.cust,list=listOf(c);const D=dayRows();if(!list.length&&!D.length)return '';let h='';
  if(list.length){const P=plan(list);h+=`<span><b>${esc(c)}</b>: ${list.length} items, ${fmt(list.reduce((a,x)=>a+x.qty,0))} pcs → <b>${P.trucks.map(r=>esc(r.v.name)+' ('+Math.round(r.pct)+'%)').join(' + ')}</b></span>`;}
  if(D.length)h+=`<span>Today: ${D.length} customers, ${D.reduce((a,d)=>a+d.P.trucks.length,0)} vehicles</span>`;return h+`<button id="sbGo">See plan ↓</button>`;}
-function bindQty(){document.querySelectorAll('input.q').forEach(e=>e.onchange=()=>{const it=S.items[+e.dataset.i],c=S.cust||it.customer||'Other';S.cust=c;const L=S.loads[c]=S.loads[c]||{items:{},meta:{}};
+function redrawItems(){const el=$('#items'),y=el.scrollTop;el.innerHTML=itemsHtml();el.scrollTop=y;bindQty();const fr=$('#frow');if(fr)fr.style.display=S.step==='qty'?'none':'';}
+function bindQty(){const sel=S.sel||(S.sel=new Set());
+ document.querySelectorAll('[data-pk]').forEach(tr=>tr.onclick=ev=>{const k=tr.dataset.pk;if(ev.target.dataset.ck==null&&ev.target.closest('a,button'))return;sel.has(k)?sel.delete(k):sel.add(k);redrawItems();});
+ if($('#ckAll'))$('#ckAll').onclick=ev=>{ev.stopPropagation();const on=ev.target.checked;document.querySelectorAll('[data-pk]').forEach(tr=>on?sel.add(tr.dataset.pk):sel.delete(tr.dataset.pk));redrawItems();};
+ if($('#stNext'))$('#stNext').onclick=()=>{S.step='qty';redrawItems();$('#items').scrollTop=0;$('#items').scrollIntoView?.({block:'start',behavior:'smooth'});setTimeout(()=>document.querySelector('input.q')?.focus(),300);};
+ if($('#stBack'))$('#stBack').onclick=()=>{S.step='pick';redrawItems();};
+ document.querySelectorAll('[data-unsel]').forEach(b=>b.onclick=()=>{const k=b.dataset.unsel;sel.delete(k);const it=S.items.find(x=>x.code===k);const c=it?custOf(it):S.cust;const L=S.loads[c];if(L&&L.items[k]){delete L.items[k];delete L.meta[k];if(!Object.keys(L.items).length)delete S.loads[c];store.set(S.loads);}draw();});
+ const qs=[...document.querySelectorAll('input.q')];qs.forEach((e,n)=>e.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();e.blur();setTimeout(()=>document.querySelectorAll('input.q')[n+1]?.focus(),60);}});
+ document.querySelectorAll('input.q').forEach(e=>e.onchange=()=>{const it=S.items[+e.dataset.i],c=custOf(it);S.cust=c;const L=S.loads[c]=S.loads[c]||{items:{},meta:{}};
   const q=Math.max(0,Math.round(num(e.value)));if(q>0){L.items[it.code]=q;L.meta[it.code]=it;}else{delete L.items[it.code];delete L.meta[it.code];}if(!Object.keys(L.items).length)delete S.loads[c];store.set(S.loads);
-  const y=$('#items').scrollTop;draw();$('#items').scrollTop=y;});}
+  const y=$('#items').scrollTop;draw();$('#items').scrollTop=y;});
+ const fr=$('#frow');if(fr)fr.style.display=S.step==='qty'?'none':'';}
 function draw(){$('#items').innerHTML=itemsHtml();{const sb=$('#sbar'),h=sbarHtml();sb.innerHTML=h;sb.style.display=h?'flex':'none';if($('#sbGo'))$('#sbGo').onclick=()=>$('#out')?.scrollIntoView?.({behavior:'smooth'});}$('#out').innerHTML=custPlanHtml()+dayHtml()+entryHtml();bindEntry();
  document.querySelectorAll('[data-ent]').forEach(b=>b.onclick=()=>openEntry(b.dataset.ent,+b.dataset.k));
  bindQty();
@@ -270,18 +294,20 @@ function draw(){$('#items').innerHTML=itemsHtml();{const sb=$('#sbar'),h=sbarHtm
 
 async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();S.cust=c;S.fq='';if($('#fq'))$('#fq').value='';$('#msg').textContent='Loading items…';
  try{S.items=await rpc('dsp_items',{p_customer:c||null,p_q:q||null})||[];
-  if(!c&&S.items.length){const cs=[...new Set(S.items.map(x=>x.customer))];if(cs.length===1){S.cust=cs[0];}}
-  $('#msg').textContent=S.items.length?S.items.length+' items'+(c?' for '+c:'')+(q?' matching "'+q+'"':'')+'. Enter qty for the items going today.':'No item found'+(q?' for "'+q+'"':'')+(c?' for this customer':'')+'. Try a shorter word, or clear the customer box.';}
+  if(c)S.cust=cgName(c)||c;
+  if(!c&&S.items.length){const cs=[...new Set(S.items.map(x=>cgName(x.customer)))];if(cs.length===1){S.cust=cs[0];}}
+  S.sel=new Set(Object.keys((S.loads[S.cust]||{}).items||{}).filter(k=>S.items.some(x=>x.code===k)));S.step='pick';
+  $('#msg').textContent=S.items.length?S.items.length+' items'+(c?' for '+c:'')+(q?' matching "'+q+'"':'')+'. Tick the items going today, then press Next to enter qty.':'No item found'+(q?' for "'+q+'"':'')+(c?' for this customer':'')+'. Try a shorter word, or clear the customer box.';}
  catch(e){$('#msg').textContent='Could not load: '+e.message;}draw();}
 (async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];S.custs=c||[];$('#msg').textContent='Pick a customer to see the items sent to them, or search an item.';draw();loadSheetList();pullPlan();}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
 // install as app (Android / desktop Chrome); iPhone: Share > Add to Home Screen
 let instEvt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instEvt=e;$('#instBtn').style.display='inline-block';});
 $('#instBtn').onclick=async()=>{if(!instEvt)return;instEvt.prompt();await instEvt.userChoice;instEvt=null;$('#instBtn').style.display='none';};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
-S.only=true;$('#fq').oninput=e=>{S.fq=e.target.value;$('#items').innerHTML=itemsHtml();bindQty();};$('#fonly').onchange=e=>{S.only=e.target.checked;$('#items').innerHTML=itemsHtml();bindQty();};
+S.only=true;$('#fq').oninput=e=>{S.fq=e.target.value;redrawItems();};$('#fonly').onchange=e=>{S.only=e.target.checked;redrawItems();};
 // customer picker: a simple vertical list (the browser's own suggestion list shows sideways on phones)
-function custList(){const q=$('#cust').value.trim().toLowerCase(),box=$('#custBox');const L=(S.custs||[]).filter(x=>!q||x.customer.toLowerCase().includes(q)).slice(0,40);
- box.innerHTML=L.length?L.map(x=>`<div data-cu="${esc(x.customer)}">${esc(x.customer)} <small>· ${x.invoices} invoices</small></div>`).join(''):'<div style="color:var(--mut)">No customer found</div>';box.style.display='block';
+function custList(){const q=$('#cust').value.trim().toLowerCase(),box=$('#custBox');const L=groupCusts(S.custs).filter(x=>!q||x.names.some(n=>n.toLowerCase().includes(q))).slice(0,40);
+ box.innerHTML=L.length?L.map(x=>`<div data-cu="${esc(x.customer)}">${esc(x.customer)} <small>· ${x.invoices} invoices${x.names.length>1?' · '+x.names.length+' names in ERP':''}</small></div>`).join(''):'<div style="color:var(--mut)">No customer found</div>';box.style.display='block';
  box.querySelectorAll('[data-cu]').forEach(d=>{d.onmousedown=ev=>ev.preventDefault();d.onclick=()=>{$('#cust').value=d.dataset.cu;box.style.display='none';$('#cust').blur();load();};});}
 $('#cust').oninput=custList;$('#cust').onfocus=custList;$('#cust').onblur=()=>setTimeout(()=>{$('#custBox').style.display='none';},200);
 $('#cust').onkeydown=e=>{if(e.key==='Enter'){$('#custBox').style.display='none';load();}};
