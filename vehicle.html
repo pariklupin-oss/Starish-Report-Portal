@@ -22,6 +22,8 @@ td input.q{width:100px;text-align:right;padding:6px 8px}tr.sel td{background:#ee
 .ok{color:var(--ok)}.amb{color:var(--amb)}.red{color:var(--red)}.mut{color:var(--mut)}
 .vbtn.on{background:var(--pr);color:#fff;border-color:var(--pr)}.warn{background:#fff3e0;border-left:4px solid #f08c00;padding:8px 12px;border-radius:8px;margin:8px 0;color:#7a3e00}
 .muted{color:var(--mut);font-size:12.5px}
+.sugg{display:none;position:absolute;left:0;right:0;top:100%;z-index:30;background:#fff;border:1px solid #cfd8dc;border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.15);max-height:50vh;overflow:auto;margin-top:2px}
+.sugg div{padding:11px 12px;border-bottom:1px solid var(--line);color:var(--ink);font-size:14px;font-weight:500;cursor:pointer}.sugg div:active,.sugg div:hover{background:#eef5fc}.sugg small{color:var(--mut);font-weight:400}
 #items{max-height:58vh;overflow:auto;border:1px solid var(--line);border-radius:10px}#items thead th{position:sticky;top:0;z-index:2}
 #sbar{position:fixed;left:0;right:0;bottom:0;background:#263238;color:#fff;padding:10px 16px;display:none;align-items:center;gap:12px;flex-wrap:wrap;z-index:20;box-shadow:0 -2px 8px rgba(0,0,0,.2)}#sbar button{background:#fff;color:#263238;border:0}main{padding-bottom:90px}
 @media print{#sbar{display:none!important}}
@@ -46,7 +48,7 @@ button.mini{padding:5px 10px;font-size:12.5px}.efoot{margin-top:6px}.efoot label
 <header><button id="instBtn" class="noprint" style="float:right;display:none;background:#fff;color:#263238;border:0">⬇ Install app</button><h1>Vehicle Planner</h1><p>Pick the customer, enter the qty for each item, and get the right vehicle, the loading sheet and the day plan. Loading entry can be done here or on the printed sheet.</p></header>
 <main>
 <div class="card noprint"><h2>1. Customer and items</h2>
- <div class="row"><label>Customer<input id="cust" list="custList" placeholder="Type customer name"><datalist id="custList"></datalist></label>
+ <div class="row"><label style="position:relative">Customer<input id="cust" autocomplete="off" placeholder="Type 2-3 letters of customer name"><div id="custBox" class="sugg"></div></label>
  <label>Or search any item<input id="q" placeholder="Item code or name"></label><button id="go" class="pri">Show items</button></div>
  <p class="muted" id="msg">Loading…</p>
  <div class="row" style="margin:0 0 8px"><label style="flex:2">Filter this list<input id="fq" placeholder="Type part of item name or code"></label><label style="flex-direction:row;align-items:center;gap:6px;color:var(--ink);flex:1"><input type="checkbox" id="fonly" checked>Only items planned in last 30 days or in FG stock</label></div>
@@ -261,12 +263,18 @@ async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();S.c
   if(!c&&S.items.length){const cs=[...new Set(S.items.map(x=>x.customer))];if(cs.length===1){S.cust=cs[0];}}
   $('#msg').textContent=S.items.length?S.items.length+' items'+(c?' for '+c:'')+(q?' matching "'+q+'"':'')+'. Enter qty for the items going today.':'No item found'+(q?' for "'+q+'"':'')+(c?' for this customer':'')+'. Try a shorter word, or clear the customer box.';}
  catch(e){$('#msg').textContent='Could not load: '+e.message;}draw();}
-(async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];$('#custList').innerHTML=(c||[]).map(x=>`<option value="${esc(x.customer)}">`).join('');$('#msg').textContent='Pick a customer to see the items sent to them, or search an item.';draw();loadSheetList();}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
+(async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];S.custs=c||[];$('#msg').textContent='Pick a customer to see the items sent to them, or search an item.';draw();loadSheetList();}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
 // install as app (Android / desktop Chrome); iPhone: Share > Add to Home Screen
 let instEvt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instEvt=e;$('#instBtn').style.display='inline-block';});
 $('#instBtn').onclick=async()=>{if(!instEvt)return;instEvt.prompt();await instEvt.userChoice;instEvt=null;$('#instBtn').style.display='none';};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
 S.only=true;$('#fq').oninput=e=>{S.fq=e.target.value;$('#items').innerHTML=itemsHtml();bindQty();};$('#fonly').onchange=e=>{S.only=e.target.checked;$('#items').innerHTML=itemsHtml();bindQty();};
-$('#go').onclick=load;$('#cust').onchange=load;$('#q').onkeydown=e=>{if(e.key==='Enter')load();};
+// customer picker: a simple vertical list (the browser's own suggestion list shows sideways on phones)
+function custList(){const q=$('#cust').value.trim().toLowerCase(),box=$('#custBox');const L=(S.custs||[]).filter(x=>!q||x.customer.toLowerCase().includes(q)).slice(0,40);
+ box.innerHTML=L.length?L.map(x=>`<div data-cu="${esc(x.customer)}">${esc(x.customer)} <small>· ${x.invoices} invoices</small></div>`).join(''):'<div style="color:var(--mut)">No customer found</div>';box.style.display='block';
+ box.querySelectorAll('[data-cu]').forEach(d=>{d.onmousedown=ev=>ev.preventDefault();d.onclick=()=>{$('#cust').value=d.dataset.cu;box.style.display='none';$('#cust').blur();load();};});}
+$('#cust').oninput=custList;$('#cust').onfocus=custList;$('#cust').onblur=()=>setTimeout(()=>{$('#custBox').style.display='none';},200);
+$('#cust').onkeydown=e=>{if(e.key==='Enter'){$('#custBox').style.display='none';load();}};
+$('#go').onclick=load;$('#q').onkeydown=e=>{if(e.key==='Enter')load();};
 
 </script></body></html>
