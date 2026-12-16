@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Vehicle Planner</title>
+<link rel="manifest" href="vehicle.webmanifest"><meta name="theme-color" content="#263238"><link rel="apple-touch-icon" href="icon-starish-192.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Vehicle Planner">
 <style>
 :root{--bg:#f3f5f7;--card:#fff;--ink:#1f2d3a;--mut:#5d6b74;--line:#e3e8ec;--pr:#1f4e78;--ok:#2e7d32;--amb:#c25e00;--red:#c62828}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
@@ -35,7 +36,7 @@ td input.q{width:100px;text-align:right;padding:6px 8px}tr.sel td{background:#ee
  .sh-sign{display:flex;justify-content:space-between;margin-top:40px;border-top:0}.sh-sign span{border-top:1px solid #000;padding-top:3px;min-width:150px;text-align:center}
  .sheet.day table.st td{font-size:10.5px}}
 </style></head><body>
-<header><h1>Vehicle Planner</h1><p>Pick the customer, enter the qty for each item, and get the right vehicle, the loading sheet and the day plan.</p></header>
+<header><button id="instBtn" class="noprint" style="float:right;display:none;background:#fff;color:#263238;border:0">⬇ Install app</button><h1>Vehicle Planner</h1><p>Pick the customer, enter the qty for each item, and get the right vehicle, the loading sheet and the day plan.</p></header>
 <main>
 <div class="card noprint"><h2>1. Customer and items</h2>
  <div class="row"><label>Customer<input id="cust" list="custList" placeholder="Type customer name"><datalist id="custList"></datalist></label>
@@ -177,6 +178,10 @@ async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();S.c
   $('#msg').textContent=S.items.length?S.items.length+' items'+(c?' for '+c:'')+(q?' matching "'+q+'"':'')+'. Enter qty for the items going today.':'No item found'+(q?' for "'+q+'"':'')+(c?' for this customer':'')+'. Try a shorter word, or clear the customer box.';}
  catch(e){$('#msg').textContent='Could not load: '+e.message;}draw();}
 (async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];$('#custList').innerHTML=(c||[]).map(x=>`<option value="${esc(x.customer)}">`).join('');$('#msg').textContent='Pick a customer to see the items sent to them, or search an item.';draw();}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
+// install as app (Android / desktop Chrome); iPhone: Share > Add to Home Screen
+let instEvt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instEvt=e;$('#instBtn').style.display='inline-block';});
+$('#instBtn').onclick=async()=>{if(!instEvt)return;instEvt.prompt();await instEvt.userChoice;instEvt=null;$('#instBtn').style.display='none';};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
 $('#go').onclick=load;$('#cust').onchange=load;$('#q').onkeydown=e=>{if(e.key==='Enter')load();};
 
 </script></body></html>
