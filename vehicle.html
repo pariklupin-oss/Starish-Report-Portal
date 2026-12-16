@@ -22,6 +22,7 @@ td input.q{width:100px;text-align:right;padding:6px 8px}tr.sel td{background:#ee
 .ok{color:var(--ok)}.amb{color:var(--amb)}.red{color:var(--red)}.mut{color:var(--mut)}
 .vbtn.on{background:var(--pr);color:#fff;border-color:var(--pr)}.warn{background:#fff3e0;border-left:4px solid #f08c00;padding:8px 12px;border-radius:8px;margin:8px 0;color:#7a3e00}
 .muted{color:var(--mut);font-size:12.5px}
+table.ent input{width:68px;padding:6px;text-align:right}table.ent td{vertical-align:middle}
 .sheet{display:none}
 #printArea{display:none}
 @page{size:A4;margin:9mm}
@@ -36,7 +37,7 @@ td input.q{width:100px;text-align:right;padding:6px 8px}tr.sel td{background:#ee
  .sh-sign{display:flex;justify-content:space-between;margin-top:40px;border-top:0}.sh-sign span{border-top:1px solid #000;padding-top:3px;min-width:150px;text-align:center}
  .sheet.day table.st td{font-size:10.5px}}
 </style></head><body>
-<header><button id="instBtn" class="noprint" style="float:right;display:none;background:#fff;color:#263238;border:0">⬇ Install app</button><h1>Vehicle Planner</h1><p>Pick the customer, enter the qty for each item, and get the right vehicle, the loading sheet and the day plan.</p></header>
+<header><button id="instBtn" class="noprint" style="float:right;display:none;background:#fff;color:#263238;border:0">⬇ Install app</button><h1>Vehicle Planner</h1><p>Pick the customer, enter the qty for each item, and get the right vehicle, the loading sheet and the day plan. Loading entry can be done here or on the printed sheet.</p></header>
 <main>
 <div class="card noprint"><h2>1. Customer and items</h2>
  <div class="row"><label>Customer<input id="cust" list="custList" placeholder="Type customer name"><datalist id="custList"></datalist></label>
@@ -137,21 +138,65 @@ function dayRows(){return Object.keys(S.loads).filter(c=>listOf(c).length).map(c
 function dayHtml(){const D=dayRows();if(!D.length)return '';let n=0;
  return `<div class="card"><h2>3. Today's dispatch plan (${dmy(today())})</h2><div class="wrap"><table><thead><tr><th>#</th><th>Customer</th><th>Vehicle</th><th>Items</th><th class="n">Pcs</th><th class="n">Weight kg</th><th class="n">Full</th><th class="noprint"></th></tr></thead><tbody>`+
  D.flatMap(d=>d.P.trucks.map((r,k)=>`<tr><td>${++n}</td><td><b>${esc(d.c)}</b>${d.warn.length&&k===0?`<small class="red">${d.warn.map(esc).join(' · ')}</small>`:''}</td><td><b>${esc(r.v.name)}</b></td><td>${r.rows.map(x=>`${esc(x.x.it.code)} × ${fmt(x.x.qty)}`).join('<br>')}</td><td class="n">${fmt(r.rows.reduce((a,x)=>a+x.x.qty,0))}</td><td class="n">${fmt(r.wt)}</td><td class="n">${Math.round(r.pct)}%</td>
-  <td class="noprint">${k===0?`<button data-edit="${esc(d.c)}">Edit</button> <button data-del="${esc(d.c)}">Remove</button>`:''}</td></tr>`)).join('')+
+  <td class="noprint">${(()=>{const sh=S.sheets[planKey(d.c,k)];return sh?`<small class="${sh.status==='Loaded'?'ok':'amb'}"><b>${sh.status==='Loaded'?'✅ Loaded':'⏳ Loading'}</b>${sh.vehicle_no?' · '+esc(sh.vehicle_no):''}</small>`:'';})()}<button data-ent="${esc(d.c)}" data-k="${k}">📋 Loading entry</button> ${k===0?`<button data-edit="${esc(d.c)}">Edit</button> <button data-del="${esc(d.c)}">Remove</button>`:''}</td></tr>`)).join('')+
  `</tbody></table></div><div class="row noprint" style="margin-top:10px"><button class="pri" id="pDay">🖨 Day plan (A4 / PDF)</button><button class="pri" id="pSheets">🖨 Loading sheets (one per vehicle)</button><button id="clearDay">Clear today's plan</button></div>
  <p class="muted">To save as PDF: press print and choose "Save as PDF".</p></div>`;}
 
-// ---------- print: loading sheet in the plant format, and A4 day plan ----------
-function sheetHtml(c,r,k,tot){const rows=r.rows.slice().sort((x,y)=>(y.p.a*y.p.b)-(x.p.a*x.p.b)||y.w-x.w);const blank=(n,cells)=>Array.from({length:n},()=>`<tr>${cells}</tr>`).join('');
- const t1=rows.map((x,i)=>`<tr><td>${i+1}</td><td class="pl">${esc(x.x.it.code)}<br><small>${esc(x.x.it.name)}</small></td><td></td><td></td><td></td><td></td><td></td><td><b>${fmt(x.bundles)}</b> bdl</td></tr>`).join('')+blank(Math.max(0,8-rows.length),'<td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>');
- const t2=rows.map((x,i)=>{const full=Math.floor(x.x.qty/x.p.qb),loose=x.x.qty-full*x.p.qb;return `<tr><td>${i+1}</td><td class="pl">${esc(x.x.it.code)}</td><td>${fmt(full)} × ${x.p.qb}${loose?' + '+loose:''}</td><td><b>${fmt(x.x.qty)}</b></td><td>${x.p.wt.toFixed(3)}</td><td>${fmt(x.w)}</td></tr>`;}).join('')+blank(Math.max(0,4-rows.length),'<td>&nbsp;</td><td></td><td>×</td><td></td><td></td><td></td>');
- return `<div class="sheet"><div class="sh-top"><h3>VEHICLE LOADING SHEET</h3><div>DATE: <b>${dmy(today())}</b><br>VEHICLE: ____________________ <span class="plan">(plan: ${esc(r.v.name)}${tot>1?', vehicle '+(k+1)+' of '+tot:''})</span></div></div>
- <div class="sh-l2"><div>CUSTOMER NAME: <b>${esc(c)}</b></div><div>FREIGHT CHARGES: Rs ____________</div></div>
+// ---------- loading sheet: plant format; filled from the app entry when there is one ----------
+const sortRows=r=>r.rows.slice().sort((x,y)=>(y.p.a*y.p.b)-(x.p.a*x.p.b)||y.w-x.w);
+const planKey=(c,k)=>today()+'|'+c+'|'+(k+1);
+function entCalc(it){const b=it.lines.reduce((a,x)=>a+num(x),0),q=b*num(it.qb)+num(it.loose),uw=num(it.actWt)||num(it.bomWt);return {b,q,uw,w:q*uw};}
+function sheetHtml(c,r,k,tot,E){const rows=sortRows(r);const blank=(n,cells)=>Array.from({length:n},()=>`<tr>${cells}</tr>`).join('');
+ const ei=code=>E&&E.items.find(i=>i.code===code);const f=v=>num(v)?fmt(v):'';
+ const t1=rows.map((x,i)=>{const e=ei(x.x.it.code),cc=e?entCalc(e):null;return `<tr><td>${i+1}</td><td class="pl">${esc(x.x.it.code)}<br><small>${esc(x.x.it.name)}</small></td>${[0,1,2,3,4].map(j=>`<td>${e?f(e.lines[j]):''}</td>`).join('')}<td>${cc&&cc.b?'<b>'+fmt(cc.b)+'</b>'+(num(e.loose)?' + '+fmt(e.loose)+' pcs':''):'<small>plan</small><b>'+fmt(x.bundles)+'</b> bdl'}</td></tr>`;}).join('')+blank(Math.max(0,8-rows.length),'<td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>');
+ let tb=0,tq=0,tw=0;
+ const t2=rows.map((x,i)=>{const e=ei(x.x.it.code),cc=e?entCalc(e):null;const full=Math.floor(x.x.qty/x.p.qb),loose=x.x.qty-full*x.p.qb;
+  const bd=cc&&cc.b?`${fmt(cc.b)} × ${x.p.qb}${num(e.loose)?' + '+fmt(e.loose):''}`:`${fmt(full)} × ${x.p.qb}${loose?' + '+loose:''}`;const q=cc&&cc.q?cc.q:x.x.qty,w=cc&&cc.q?cc.w:x.w;tb+=cc&&cc.b?cc.b:x.bundles;tq+=q;tw+=w;
+  return `<tr><td>${i+1}</td><td class="pl">${esc(x.x.it.code)}</td><td>${bd}</td><td><b>${fmt(q)}</b>${cc&&cc.q&&cc.q!==x.x.qty?`<small>plan ${fmt(x.x.qty)}</small>`:''}</td><td>${x.p.wt.toFixed(3)}</td><td>${e&&num(e.actWt)?num(e.actWt).toFixed(3):''}</td><td>${fmt(w)}</td></tr>`;}).join('')+blank(Math.max(0,4-rows.length),'<td>&nbsp;</td><td></td><td>×</td><td></td><td></td><td></td><td></td>');
+ const g=k2=>E&&E[k2]?esc(E[k2]):'';const wm=E?num(E.weighment_kg):0,diff=wm?wm-tw:0;const ck=n=>E&&E.checks&&E.checks[n]?'☑':'☐';
+ return `<div class="sheet"><div class="sh-top"><h3>VEHICLE LOADING SHEET</h3><div>DATE: <b>${dmy(today())}</b><br>VEHICLE: <b>${g('vehicle_no')||'____________________'}</b> <span class="plan">(plan: ${esc(r.v.name)}${tot>1?', vehicle '+(k+1)+' of '+tot:''})</span></div></div>
+ <div class="sh-l2"><div>CUSTOMER NAME: <b>${esc(c)}</b></div><div>FREIGHT CHARGES: Rs ${g('freight')||'____________'}</div></div>
  <table class="st"><thead><tr><th>S.NO</th><th>PRODUCT</th><th>LINE 1</th><th>LINE 2</th><th>LINE 3</th><th>LINE 4</th><th>LINE 5</th><th>TOTAL</th></tr></thead><tbody>${t1}</tbody></table>
- <table class="st"><thead><tr><th>S.NO</th><th>PRODUCT</th><th>No of BUNDLES</th><th>TOTAL QNTY</th><th>WEIGHT PER UNIT</th><th>TOTAL WEIGHT (Kgs)</th></tr></thead><tbody>${t2}<tr><td></td><td class="pl"><b>Total</b></td><td><b>${fmt(rows.reduce((a,x)=>a+x.bundles,0))}</b></td><td><b>${fmt(rows.reduce((a,x)=>a+x.x.qty,0))}</b></td><td></td><td><b>${fmt(r.wt)}</b></td></tr></tbody></table>
- <div class="sh-ft"><div>INVOICE No. ________ Dt ____/____<br>IN TIME ____________<br>TRANSPORT NAME: ______________<br>TRANSPORT AMOUNT: ____________<br>VEHICLE FEET: <b>${esc(r.v.name)}</b> (planned)</div>
- <div>LOADING SLIP WEIGHT: <b>${fmt(r.wt)} kg</b> (planned)<br>WEIGHMENT WEIGHT: ____________<br>DIFFERENCE WEIGHT: ________ ______ %<br>Total Check ☐ ☐<br>Weight Check ☐ ☐<br>Photo Check ☐ ☐</div></div>
- <div class="sh-sign"><span>LOADING INCHARGE</span><span>DRIVER</span><span>ACCOUNTS</span></div></div>`;}
+ <table class="st"><thead><tr><th>S.NO</th><th>PRODUCT</th><th>No of BUNDLES</th><th>TOTAL QNTY</th><th>WT PER UNIT (BOM)</th><th>ACTUAL WT PER UNIT</th><th>TOTAL WEIGHT (Kgs)</th></tr></thead><tbody>${t2}<tr><td></td><td class="pl"><b>Total</b></td><td><b>${fmt(tb)}</b></td><td><b>${fmt(tq)}</b></td><td></td><td></td><td><b>${fmt(tw)}</b></td></tr></tbody></table>
+ <div class="sh-ft"><div>INVOICE No. <b>${g('invoice_no')||'________'}</b> Dt ____/____<br>IN TIME <b>${g('in_time')||'____________'}</b><br>TRANSPORT NAME: <b>${g('transporter')||'______________'}</b><br>TRANSPORT AMOUNT: ____________<br>VEHICLE FEET: <b>${esc(r.v.name)}</b> (planned)${E&&E.driver?'<br>DRIVER: <b>'+g('driver')+'</b> '+g('driver_phone'):''}</div>
+ <div>LOADING SLIP WEIGHT: <b>${fmt(tw)} kg</b><br>WEIGHMENT WEIGHT: <b>${wm?fmt(wm)+' kg':'____________'}</b><br>DIFFERENCE WEIGHT: <b>${wm?fmt(diff)+' kg':'________'}</b> ${wm&&tw?'<b>'+(diff*100/tw).toFixed(1)+'</b>':'______'} %<br>Total Check ${ck('total')}<br>Weight Check ${ck('weight')}<br>Photo Check ${ck('photo')}</div></div>
+ <div class="sh-sign"><span>LOADING INCHARGE${E&&E.incharge?': '+g('incharge'):''}</span><span>DRIVER</span><span>ACCOUNTS</span></div></div>`;}
+
+// ---------- loading entry in the app (optional; the incharge can also just print and fill by hand) ----------
+S.sheets={};S.E=null;
+async function loadSheetList(){try{const L=await rpc('dsp_sheet_list',{p_date:today()})||[];S.sheets={};L.forEach(x=>S.sheets[x.key]=x);draw();}catch(e){}}
+async function openEntry(c,k){const d=dayRows().find(x=>x.c===c);if(!d)return;const r=d.P.trucks[k],key=planKey(c,k);let saved=null;try{saved=await rpc('dsp_sheet_get',{p_key:key});}catch(e){}
+ const items=sortRows(r).map(x=>{const old=saved&&(saved.items||[]).find(i=>i.code===x.x.it.code);return {code:x.x.it.code,name:x.x.it.name,qb:x.p.qb,bomWt:+x.p.wt.toFixed(4),plan:x.x.qty,planBdl:x.bundles,lines:old?old.lines:['','','','',''],loose:old?old.loose:'',actWt:old?old.actWt:''};});
+ const now=new Date().toTimeString().slice(0,5);
+ S.E=Object.assign({key,c,k,vname:r.v.name,vid:r.v.id,tot:d.P.trucks.length,vehicle_no:'',transporter:'',freight:'',in_time:now,invoice_no:'',driver:'',driver_phone:'',incharge:'',weighment_kg:'',checks:{},status:'Loading'},
+   saved?{vehicle_no:saved.vehicle_no||'',transporter:saved.transporter||'',freight:saved.freight??'',in_time:saved.in_time||now,invoice_no:saved.invoice_no||'',driver:saved.driver||'',driver_phone:saved.driver_phone||'',incharge:saved.incharge||'',weighment_kg:saved.weighment_kg??'',checks:saved.checks||{},status:saved.status||'Loading'}:{},{items});
+ draw();setTimeout(()=>$('#entry')?.scrollIntoView?.({behavior:'smooth'}),50);}
+function entryHtml(){const E=S.E;if(!E)return '';let tb=0,tq=0,tw=0;const inp=(k,ph,t='text')=>`<label>${ph}<input data-ef="${k}" type="${t}" value="${esc(E[k]??'')}"></label>`;
+ const rows=E.items.map((it,i)=>{const cc=entCalc(it);tb+=cc.b;tq+=cc.q;tw+=cc.w;const df=cc.q-it.plan;
+  return `<tr><td><b>${esc(it.code)}</b><small>${esc(it.name)}</small><small>plan ${fmt(it.plan)} pcs = ${fmt(it.planBdl)} bdl × ${it.qb}</small></td>${[0,1,2,3,4].map(j=>`<td><input class="ln" data-ei="${i}" data-l="${j}" type="number" inputmode="numeric" min="0" value="${esc(it.lines[j]??'')}"></td>`).join('')}
+  <td><input class="ln" data-ei="${i}" data-k="loose" type="number" inputmode="numeric" min="0" value="${esc(it.loose??'')}" placeholder="pcs"></td><td class="n"><b>${fmt(cc.b)}</b></td><td class="n"><b>${fmt(cc.q)}</b>${cc.q&&df?`<small class="${df<0?'red':'amb'}">${df>0?'+':''}${fmt(df)} vs plan</small>`:''}</td>
+  <td class="n">${it.bomWt.toFixed(3)}</td><td><input class="ln" data-ei="${i}" data-k="actWt" type="number" inputmode="decimal" step="0.001" min="0" value="${esc(it.actWt??'')}" placeholder="kg"></td><td class="n">${fmt(cc.w)}</td></tr>`;}).join('');
+ const wm=num(E.weighment_kg),diff=wm-tw,pct=wm&&tw?diff*100/tw:null;
+ return `<div class="card" id="entry"><h2>📋 Loading entry — ${esc(E.c)} (${esc(E.vname)}${E.tot>1?', vehicle '+(E.k+1):''})</h2>
+ <div class="row">${inp('vehicle_no','Vehicle no')}${inp('transporter','Transport name')}${inp('freight','Freight Rs','number')}${inp('in_time','In time')}</div>
+ <div class="row" style="margin-top:8px">${inp('driver','Driver')}${inp('driver_phone','Driver phone','tel')}${inp('incharge','Loading incharge')}${inp('invoice_no','Invoice no')}</div>
+ <p class="muted">Enter bundles in each line as loading goes on. Loose = extra pcs that are not a full bundle. Actual wt = weight of one box checked on the scale (leave blank to use the BOM weight).</p>
+ <div class="wrap"><table class="ent"><thead><tr><th>Product</th><th>Line 1</th><th>Line 2</th><th>Line 3</th><th>Line 4</th><th>Line 5</th><th>Loose</th><th class="n">Bundles</th><th class="n">Total qty</th><th class="n">BOM wt/unit</th><th>Actual wt/unit</th><th class="n">Total kg</th></tr></thead><tbody>${rows}
+ <tr><td><b>Total</b></td><td colspan="6"></td><td class="n"><b>${fmt(tb)}</b></td><td class="n"><b>${fmt(tq)}</b></td><td></td><td></td><td class="n"><b>${fmt(tw)}</b></td></tr></tbody></table></div>
+ <div class="row" style="margin-top:10px">${inp('weighment_kg','Weighment weight (kg)','number')}<div style="flex:1;min-width:200px">Loading slip weight: <b>${fmt(tw)} kg</b><br>Difference: <b class="${pct!=null&&Math.abs(pct)>2?'red':''}">${wm?fmt(diff)+' kg ('+pct.toFixed(1)+'%)':'—'}</b></div>
+ <div style="flex:1;min-width:200px">${['total','weight','photo'].map(n=>`<label style="flex-direction:row;align-items:center;gap:6px;color:var(--ink)"><input type="checkbox" data-ck="${n}" ${E.checks[n]?'checked':''}>${n[0].toUpperCase()+n.slice(1)} check</label>`).join('')}</div></div>
+ <div class="row noprint" style="margin-top:10px"><button class="pri" id="eSave">💾 Save</button><button class="pri" id="eDone">✅ Loading complete</button><button id="ePrint">🖨 Print this sheet</button><button id="eClose">Close</button><span class="muted" id="eMsg">${E.status==='Loaded'?'Status: loading complete':''}</span></div></div>`;}
+async function saveEntry(status){const E=S.E;if(!E)return;if(status)E.status=status;$('#eMsg').textContent='Saving…';
+ try{await rpc('dsp_sheet_save',{p:{plan_key:E.key,sheet_date:today(),customer:E.c,vehicle_id:E.vid,vehicle_no:E.vehicle_no,transporter:E.transporter,freight:E.freight,in_time:E.in_time,out_time:E.status==='Loaded'?new Date().toTimeString().slice(0,5):'',weighment_kg:E.weighment_kg,checks:E.checks,incharge:E.incharge,driver:E.driver,driver_phone:E.driver_phone,invoice_no:E.invoice_no,status:E.status,
+  items:E.items.map(it=>({...it,...entCalc(it)}))}});$('#eMsg').textContent='Saved '+new Date().toTimeString().slice(0,5)+(E.status==='Loaded'?' · loading complete':'');loadSheetList();}
+ catch(e){$('#eMsg').textContent='Could not save: '+e.message;}}
+function bindEntry(){const E=S.E;if(!E||!$('#entry'))return;const re=()=>{const y=window.scrollY,a=document.activeElement,id=a&&(a.dataset.ef?'ef:'+a.dataset.ef:a.dataset.ei!=null?'ei:'+a.dataset.ei+':'+(a.dataset.l??a.dataset.k):'');draw();window.scrollTo(0,y);
+  if(id){const sel=id.startsWith('ef:')?`[data-ef="${id.slice(3)}"]`:(()=>{const[,i,k]=id.split(':');return /^\d$/.test(k)?`[data-ei="${i}"][data-l="${k}"]`:`[data-ei="${i}"][data-k="${k}"]`;})();$(sel)?.focus();}};
+ document.querySelectorAll('[data-ef]').forEach(e=>e.onchange=()=>{E[e.dataset.ef]=e.value;re();});
+ document.querySelectorAll('input.ln').forEach(e=>e.onchange=()=>{const it=E.items[+e.dataset.ei];if(e.dataset.l!=null)it.lines[+e.dataset.l]=e.value;else it[e.dataset.k]=e.value;re();});
+ document.querySelectorAll('[data-ck]').forEach(e=>e.onchange=()=>{E.checks[e.dataset.ck]=e.checked;});
+ $('#eSave').onclick=()=>saveEntry();$('#eDone').onclick=()=>saveEntry('Loaded');$('#eClose').onclick=()=>{S.E=null;draw();};
+ $('#ePrint').onclick=()=>{const d=dayRows().find(x=>x.c===E.c);if(d)doPrint(sheetHtml(E.c,d.P.trucks[E.k],E.k,d.P.trucks.length,E));};}
 
 function dayPrintHtml(){const D=dayRows();let n=0,pc=0,wt=0,veh=0;const body=D.flatMap(d=>d.P.trucks.map((r,k)=>{veh++;const q=r.rows.reduce((a,x)=>a+x.x.qty,0);pc+=q;wt+=r.wt;
   return `<tr><td>${++n}</td><td class="pl"><b>${esc(d.c)}</b>${d.warn.length&&k===0?`<br><small>⚠ ${d.warn.map(esc).join(' · ')}</small>`:''}</td><td><b>${esc(r.v.name)}</b></td><td class="pl">${r.rows.map(x=>`${esc(x.x.it.code)} ${esc(String(x.x.it.name||'').slice(0,34))} — <b>${fmt(x.x.qty)}</b> (${fmt(x.bundles)} bdl)`).join('<br>')}</td><td>${fmt(q)}</td><td>${fmt(r.wt)}</td><td>${Math.round(r.pct)}%</td><td></td></tr>`;})).join('');
@@ -163,7 +208,8 @@ function dayPrintHtml(){const D=dayRows();let n=0,pc=0,wt=0,veh=0;const body=D.f
 function doPrint(html){$('#printArea').innerHTML=html;document.body.classList.add('printing');setTimeout(()=>{window.print();},50);}
 window.addEventListener('afterprint',()=>{document.body.classList.remove('printing');$('#printArea').innerHTML='';});
 
-function draw(){$('#items').innerHTML=itemsHtml();$('#out').innerHTML=custPlanHtml()+dayHtml();
+function draw(){$('#items').innerHTML=itemsHtml();$('#out').innerHTML=custPlanHtml()+dayHtml()+entryHtml();bindEntry();
+ document.querySelectorAll('[data-ent]').forEach(b=>b.onclick=()=>openEntry(b.dataset.ent,+b.dataset.k));
  document.querySelectorAll('input.q').forEach(e=>e.onchange=()=>{const it=S.items[+e.dataset.i],c=S.cust||it.customer||'Other';S.cust=c;const L=S.loads[c]=S.loads[c]||{items:{},meta:{}};
   const q=Math.max(0,Math.round(num(e.value)));if(q>0){L.items[it.code]=q;L.meta[it.code]=it;}else{delete L.items[it.code];delete L.meta[it.code];}if(!Object.keys(L.items).length)delete S.loads[c];store.set(S.loads);draw();});
  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{$('#cust').value=b.dataset.edit;$('#q').value='';load();window.scrollTo({top:0,behavior:'smooth'});});
@@ -177,7 +223,7 @@ async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();S.c
   if(!c&&S.items.length){const cs=[...new Set(S.items.map(x=>x.customer))];if(cs.length===1){S.cust=cs[0];}}
   $('#msg').textContent=S.items.length?S.items.length+' items'+(c?' for '+c:'')+(q?' matching "'+q+'"':'')+'. Enter qty for the items going today.':'No item found'+(q?' for "'+q+'"':'')+(c?' for this customer':'')+'. Try a shorter word, or clear the customer box.';}
  catch(e){$('#msg').textContent='Could not load: '+e.message;}draw();}
-(async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];$('#custList').innerHTML=(c||[]).map(x=>`<option value="${esc(x.customer)}">`).join('');$('#msg').textContent='Pick a customer to see the items sent to them, or search an item.';draw();}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
+(async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];$('#custList').innerHTML=(c||[]).map(x=>`<option value="${esc(x.customer)}">`).join('');$('#msg').textContent='Pick a customer to see the items sent to them, or search an item.';draw();loadSheetList();}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
 // install as app (Android / desktop Chrome); iPhone: Share > Add to Home Screen
 let instEvt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instEvt=e;$('#instBtn').style.display='inline-block';});
 $('#instBtn').onclick=async()=>{if(!instEvt)return;instEvt.prompt();await instEvt.userChoice;instEvt=null;$('#instBtn').style.display='none';};
