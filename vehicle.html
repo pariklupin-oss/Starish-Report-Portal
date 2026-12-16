@@ -22,6 +22,9 @@ td input.q{width:100px;text-align:right;padding:6px 8px}tr.sel td{background:#ee
 .ok{color:var(--ok)}.amb{color:var(--amb)}.red{color:var(--red)}.mut{color:var(--mut)}
 .vbtn.on{background:var(--pr);color:#fff;border-color:var(--pr)}.warn{background:#fff3e0;border-left:4px solid #f08c00;padding:8px 12px;border-radius:8px;margin:8px 0;color:#7a3e00}
 .muted{color:var(--mut);font-size:12.5px}
+#items{max-height:58vh;overflow:auto;border:1px solid var(--line);border-radius:10px}#items thead th{position:sticky;top:0;z-index:2}
+#sbar{position:fixed;left:0;right:0;bottom:0;background:#263238;color:#fff;padding:10px 16px;display:none;align-items:center;gap:12px;flex-wrap:wrap;z-index:20;box-shadow:0 -2px 8px rgba(0,0,0,.2)}#sbar button{background:#fff;color:#263238;border:0}main{padding-bottom:90px}
+@media print{#sbar{display:none!important}}
 table.ent input{width:68px;padding:6px;text-align:right}table.ent td{vertical-align:middle}
 .sheet{display:none}
 #printArea{display:none}
@@ -43,9 +46,11 @@ table.ent input{width:68px;padding:6px;text-align:right}table.ent td{vertical-al
  <div class="row"><label>Customer<input id="cust" list="custList" placeholder="Type customer name"><datalist id="custList"></datalist></label>
  <label>Or search any item<input id="q" placeholder="Item code or name"></label><button id="go" class="pri">Show items</button></div>
  <p class="muted" id="msg">Loading…</p>
+ <div class="row" style="margin:0 0 8px"><label style="flex:2">Filter this list<input id="fq" placeholder="Type part of item name or code"></label><label style="flex-direction:row;align-items:center;gap:6px;color:var(--ink);flex:1"><input type="checkbox" id="fonly" checked>Only items planned in last 30 days or in FG stock</label></div>
  <div class="wrap" id="items"></div></div>
 <div id="out"></div>
 </main>
+<div id="sbar" class="noprint"></div>
 <div id="printArea"></div>
 <script>
 const URL_='https://axgyeppfrcmhwrpxztvv.supabase.co/rest/v1/rpc/',KEY_='sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT';
@@ -108,8 +113,10 @@ S.loads=store.get();S.cust='';S.all={};
 function prodInfo(it){const w=(it.wos||[])[0];if(!w)return null;const pend=w.need_box?Math.max(0,num(w.corr)-num(w.box)):0;
  return {w,more:(it.wos||[]).length-1,pend,ready:w.need_box?num(w.box):(w.need_print?num(w.printed):num(w.corr))};}
 
-function itemsHtml(){if(!S.items.length)return '<p class="muted">No items. Pick a customer or search an item.</p>';const pick=(S.loads[S.cust]||{}).items||{};
- return `<table><thead><tr><th>Item</th><th>Size (box / board)</th><th>Plan date</th><th class="n">Board made<small style="color:#cfd8dc">corrugation</small></th><th class="n">Box made</th><th class="n">FG stock</th><th class="n">Usual qty</th><th>Went before in</th><th class="n">Qty to send</th></tr></thead><tbody>`+S.items.map((it,i)=>{const p=piece(it),s=it.spec||{},pi=prodInfo(it);
+function itemsHtml(){if(!S.items.length)return '<p class="muted" style="padding:8px">No items. Pick a customer or search an item.</p>';const pick=(S.loads[S.cust]||{}).items||{};
+ const fq=(S.fq||'').trim().toLowerCase(),only=S.only!==false;const vis=S.items.map((it,i)=>[it,i]).filter(([it])=>(!fq||(it.code+' '+it.name).toLowerCase().includes(fq))&&(!only||pick[it.code]>0||(it.wos&&it.wos.length)||num(it.stock)>0));
+ if(!vis.length)return `<p class="muted" style="padding:8px">No item matches. ${only?'Untick "Only items planned…" to see all '+S.items.length+' items.':''}</p>`;
+ return `<table><thead><tr><th>Item</th><th>Size (box / board)</th><th>Plan date</th><th class="n">Board made<small style="color:#cfd8dc">corrugation</small></th><th class="n">Box made</th><th class="n">FG stock</th><th class="n">Usual qty</th><th>Went before in</th><th class="n">Qty to send</th></tr></thead><tbody>`+vis.map(([it,i])=>{const p=piece(it),s=it.spec||{},pi=prodInfo(it);
   const used=it.used?Object.entries(it.used).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<span class="chip">${esc(k)} ×${n}</span>`).join(' '):'<span class="mut">—</span>';
   const size=p?`${esc(s.l||'')}${s.w?'×'+esc(s.w):''}${s.h?'×'+esc(s.h):''} mm · ${esc(s.ply||'')} ply<small>${p.how} ${Math.round(p.a)}×${Math.round(p.b)} mm · ${p.qb}/bundle · ${p.wt.toFixed(2)} kg${p.estWt?' (est.)':''}</small>`:'<span class="red">Size not in system yet</span>';
   const pd=pi?`${dmy(pi.w.date)}<small>WO ${esc(pi.w.wo)}${pi.more>0?' · +'+pi.more+' more':''}${pi.w.closed?' · closed':''}</small>`:'<span class="mut">No plan in 30 days</span>';
@@ -208,17 +215,22 @@ function dayPrintHtml(){const D=dayRows();let n=0,pc=0,wt=0,veh=0;const body=D.f
 function doPrint(html){$('#printArea').innerHTML=html;document.body.classList.add('printing');setTimeout(()=>{window.print();},50);}
 window.addEventListener('afterprint',()=>{document.body.classList.remove('printing');$('#printArea').innerHTML='';});
 
-function draw(){$('#items').innerHTML=itemsHtml();$('#out').innerHTML=custPlanHtml()+dayHtml()+entryHtml();bindEntry();
+function sbarHtml(){const c=S.cust,list=listOf(c);const D=dayRows();if(!list.length&&!D.length)return '';let h='';
+ if(list.length){const P=plan(list);h+=`<span><b>${esc(c)}</b>: ${list.length} items, ${fmt(list.reduce((a,x)=>a+x.qty,0))} pcs → <b>${P.trucks.map(r=>esc(r.v.name)+' ('+Math.round(r.pct)+'%)').join(' + ')}</b></span>`;}
+ if(D.length)h+=`<span>Today: ${D.length} customers, ${D.reduce((a,d)=>a+d.P.trucks.length,0)} vehicles</span>`;return h+`<button id="sbGo">See plan ↓</button>`;}
+function bindQty(){document.querySelectorAll('input.q').forEach(e=>e.onchange=()=>{const it=S.items[+e.dataset.i],c=S.cust||it.customer||'Other';S.cust=c;const L=S.loads[c]=S.loads[c]||{items:{},meta:{}};
+  const q=Math.max(0,Math.round(num(e.value)));if(q>0){L.items[it.code]=q;L.meta[it.code]=it;}else{delete L.items[it.code];delete L.meta[it.code];}if(!Object.keys(L.items).length)delete S.loads[c];store.set(S.loads);
+  const y=$('#items').scrollTop;draw();$('#items').scrollTop=y;});}
+function draw(){$('#items').innerHTML=itemsHtml();{const sb=$('#sbar'),h=sbarHtml();sb.innerHTML=h;sb.style.display=h?'flex':'none';if($('#sbGo'))$('#sbGo').onclick=()=>$('#out')?.scrollIntoView?.({behavior:'smooth'});}$('#out').innerHTML=custPlanHtml()+dayHtml()+entryHtml();bindEntry();
  document.querySelectorAll('[data-ent]').forEach(b=>b.onclick=()=>openEntry(b.dataset.ent,+b.dataset.k));
- document.querySelectorAll('input.q').forEach(e=>e.onchange=()=>{const it=S.items[+e.dataset.i],c=S.cust||it.customer||'Other';S.cust=c;const L=S.loads[c]=S.loads[c]||{items:{},meta:{}};
-  const q=Math.max(0,Math.round(num(e.value)));if(q>0){L.items[it.code]=q;L.meta[it.code]=it;}else{delete L.items[it.code];delete L.meta[it.code];}if(!Object.keys(L.items).length)delete S.loads[c];store.set(S.loads);draw();});
+ bindQty();
  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{$('#cust').value=b.dataset.edit;$('#q').value='';load();window.scrollTo({top:0,behavior:'smooth'});});
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{if(confirm('Remove '+b.dataset.del+' from today\'s plan?')){delete S.loads[b.dataset.del];store.set(S.loads);draw();}});
  if($('#pDay'))$('#pDay').onclick=()=>doPrint(dayPrintHtml());
  if($('#pSheets'))$('#pSheets').onclick=()=>doPrint(dayRows().flatMap(d=>d.P.trucks.map((r,k)=>sheetHtml(d.c,r,k,d.P.trucks.length))).join(''));
  if($('#clearDay'))$('#clearDay').onclick=()=>{if(confirm('Clear the whole plan for today?')){S.loads={};store.set(S.loads);draw();}};}
 
-async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();S.cust=c;$('#msg').textContent='Loading items…';
+async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();S.cust=c;S.fq='';if($('#fq'))$('#fq').value='';$('#msg').textContent='Loading items…';
  try{S.items=await rpc('dsp_items',{p_customer:c||null,p_q:q||null})||[];
   if(!c&&S.items.length){const cs=[...new Set(S.items.map(x=>x.customer))];if(cs.length===1){S.cust=cs[0];}}
   $('#msg').textContent=S.items.length?S.items.length+' items'+(c?' for '+c:'')+(q?' matching "'+q+'"':'')+'. Enter qty for the items going today.':'No item found'+(q?' for "'+q+'"':'')+(c?' for this customer':'')+'. Try a shorter word, or clear the customer box.';}
@@ -228,6 +240,7 @@ async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();S.c
 let instEvt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instEvt=e;$('#instBtn').style.display='inline-block';});
 $('#instBtn').onclick=async()=>{if(!instEvt)return;instEvt.prompt();await instEvt.userChoice;instEvt=null;$('#instBtn').style.display='none';};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+S.only=true;$('#fq').oninput=e=>{S.fq=e.target.value;$('#items').innerHTML=itemsHtml();bindQty();};$('#fonly').onchange=e=>{S.only=e.target.checked;$('#items').innerHTML=itemsHtml();bindQty();};
 $('#go').onclick=load;$('#cust').onchange=load;$('#q').onkeydown=e=>{if(e.key==='Enter')load();};
 
 </script></body></html>
