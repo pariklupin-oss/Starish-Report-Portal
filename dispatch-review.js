@@ -1,3 +1,33 @@
+export async function batches(fetchRows,day,progress,current){
+ const end=Date.parse(day+'T00:00:00Z')
+ const date=n=>new Date(end-86400000*n).toISOString().slice(0,10)
+ let offset=0,width=3,failures=0
+ const jobs=[],old=new Map()
+ let latest=''
+ while(offset<30&&current()){
+ const n=Math.min(width,30-offset)
+ const from=date(offset+n-1),to=date(offset)
+ progress(offset,from,to)
+ let result
+ try{
+ result=await fetchRows(from,to)
+ if(!Array.isArray(result?.jobs)&&!Array.isArray(result?.old))throw Error('Unexpected FG response')
+ }catch(e){
+ if(!/statement timeout|57014/i.test(e.message))throw e
+ if(n>1){width=Math.max(1,Math.floor(n/2));continue}
+ if(!offset&&failures++===0)continue
+ if(!offset)throw Error('FG query timed out even for one day. Use Import review for your saved FG file.')
+ break
+ }
+ if(!current())return
+ jobs.unshift(...(result.jobs||[]))
+ for(const x of result.old||[])old.set(JSON.stringify([x.customer,x.code]),x)
+ if(result.fg_last>latest)latest=result.fg_last
+ offset+=n
+ if(offset===3&&width===3)width=7
+ }
+ return {jobs,old:[...old.values()],fg_last:latest,days:offset}
+}
 // Stock suggestions only. Production planning never adds to current FG.
 export function suggestions(d){
  const map=new Map()
@@ -77,8 +107,11 @@ export function mount(host,owner,fetchRows,back){
  }
  async function refresh(){
  const id=++version;$('load').disabled=true
- try{const d=await fetchRows();if(id!==version||!host.isConnected)return
- replace(suggestions(d),'Plan vs FG · recent plans (30 days) and old FG only. Partial stock list, not the complete FG register. Latest FG entry '+(d.fg_last||'unknown')+'. Checked '+new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST.')
+ try{const d=await batches(fetchRows,day,(count,from,to)=>{$('source').textContent='Loading FG · '+count+'/30 days checked · '+from+' to '+to},()=>id===version&&host.isConnected);if(id!==version||!host.isConnected)return
+ const rows=suggestions(d);$('source').textContent=plan.source
+ if(!rows.length){$('source').textContent='No positive FG returned for '+d.days+' days. '+plan.source;return}
+ if(d.days<30&&plan.rows.length){$('source').textContent='FG timed out after '+d.days+' days. Saved review retained. '+plan.source;return}
+ replace(rows,(d.days<30?'Timeout · partial results. ':'')+'Plan vs FG · '+d.days+' days ending '+day+' and old FG only. Partial stock list, not the complete FG register. Latest FG entry '+(d.fg_last||'unknown')+'. Checked '+new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST.')
  }catch(e){if(id===version)$('source').textContent='Refresh failed. '+e.message+' · '+plan.source}
  finally{if(id===version)$('load').disabled=false}
  }
@@ -100,6 +133,7 @@ export function mount(host,owner,fetchRows,back){
  $('clear').onclick=()=>{$('customer').value=$('item').value='';filter()}
  $('approve').onclick=()=>{
  const selected=plan.rows.filter(x=>plan.mark[x[5]])
+ if($('load').disabled)return alert('Wait for the FG refresh to finish.')
  if(!selected.length)return alert('Mark rows first.')
  const bad=selected.find(x=>!valid(x[3],plan.mark[x[5]]))
  if(bad)return alert('Check row '+ref(bad)+' · '+bad[2]+'. P requires a smaller quantity. P/H require a reason or date.')
