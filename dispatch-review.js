@@ -298,10 +298,33 @@ export function compareFG(fg,inv,date){
 }
 function differencePanel(root,today){
  const wrap=root.getElementById('difference')
- wrap.innerHTML='<summary style="cursor:pointer;font-weight:700">FG vs Invoice Difference · Open report</summary><p>Private report · Use the Production Google account. If the report is blank, <a target="_blank" rel="noopener noreferrer">open in a new tab</a>. Delayed FG entries may cause temporary mismatches.</p><iframe title="FG dispatch and ERP invoice comparison" style="width:100%;height:540px;border:0;background:white"></iframe>'
- const url='https://script.google.com/macros/s/AKfycbwUf46ru6T6bCuuw_LYaA774N1FtB9JZuXY_q65Be49lcsw8qJB4kTrqtkLzpwG9OQ8mg/exec?date='+encodeURIComponent(today)
- wrap.querySelector('a').href=url
- wrap.ontoggle=()=>{const f=wrap.querySelector('iframe');if(wrap.open&&!f.hasAttribute('src'))f.src=url}
+ wrap.innerHTML=`<summary style="cursor:pointer;font-weight:700">FG vs Invoice Difference</summary>
+ <p>Select a date to compare FG dispatch with ERP invoices by item code and download mismatches.</p>
+ <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+ <label>Report date <input type="date" required></label>
+ <a target="_blank" rel="noopener noreferrer" style="background:#096b62;color:white;padding:11px 16px;border-radius:7px;font-weight:600;text-decoration:none">Open report ↗</a>
+ <button type="button">Copy report link</button></div>
+ <p role="status"></p><input readonly hidden aria-label="Report link" style="width:95%">
+ <small>Opens in a new tab. Choose the Production Google account. If Edge uses another account, copy the link into the Production Chrome profile. Delayed FG entries can cause temporary differences.</small>`
+ const date=wrap.querySelector('input[type=date]'),link=wrap.querySelector('a'),copy=wrap.querySelector('button'),msg=wrap.querySelector('[role=status]'),fallback=wrap.querySelector('[readonly]')
+ function update(){
+  fallback.hidden=true
+  fallback.value=''
+  copy.disabled=!date.value||!date.validity.valid
+  msg.textContent=copy.disabled?'Select a valid report date.':''
+  link.style.opacity=copy.disabled?'0.5':'1'
+  if(copy.disabled)link.removeAttribute('href')
+  else link.href='https://script.google.com/macros/s/AKfycbwUf46ru6T6bCuuw_LYaA774N1FtB9JZuXY_q65Be49lcsw8qJB4kTrqtkLzpwG9OQ8mg/exec?date='+encodeURIComponent(date.value)
+ }
+ date.value=today
+ date.oninput=date.onchange=update
+ update()
+ copy.onclick=async()=>{
+  const href=link.href
+  if(copy.disabled)return
+  try{await navigator.clipboard.writeText(href);if(link.href===href)msg.textContent='Link copied. Paste it into the Production Chrome profile.'}
+  catch{fallback.value=link.href;fallback.hidden=false;fallback.select();msg.textContent='Copy the selected link with Ctrl+C.'}
+ }
 }
 
 // A4 landscape. Render using browser fonts so local scripts and symbols survive export.
