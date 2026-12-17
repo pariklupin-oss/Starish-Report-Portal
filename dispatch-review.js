@@ -75,7 +75,7 @@ export function mount(host,owner,fetchRows,back,fetchDay){
  table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:9px;border-bottom:1px solid #d8e4ea}tr:nth-child(even){background:#f2f8f7}th{background:#14334a;color:white;position:sticky;top:0}
  #grid{overflow:auto;max-height:58vh}td input[type=number]{width:85px}#tot{font-size:16px;font-weight:bold;padding:12px 0}#source{background:#fff5df;padding:10px;margin:9px 0}h2{margin:0 0 12px}
  </style>
- <h2><button id="back">← Job Status</button> Dispatch Planning</h2>
+ <h2><button id="back">← Job Status</button> Dispatch Planning</h2><details id="difference" style="padding:12px;border:1px solid #b8d6cb;background:#f1faf6;margin-bottom:12px"></details>
  <label>Dispatch date <input type="date" id="day" value="${today}"></label>
  <button id="load">Refresh FG</button><label>Import review <input type="file" id="file" accept=".html"></label>
  <div id="source"></div>
@@ -223,5 +223,94 @@ export function mount(host,owner,fetchRows,back,fetchDay){
  const csv=lines.map(line=>line.map(v=>'"'+String(v).replace(/^(\s*[=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
  const a=document.createElement('a');a.download='Dispatch_'+day+'.csv';a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
  }
+ differencePanel(root,today)
  openDay()
+}
+
+// Local reconciliation only. Never post customer files or mutate stock.
+export function readCSV(text){
+ const rows=[];let row=[],field='',quoted=false
+ text=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n')
+ for(let i=0;i<=text.length;i++){
+ const c=text[i]??'\n'
+ if(c==='"'&&quoted&&text[i+1]==='"'){field+='"';i++}
+ else if(c==='"'&&(quoted||!field))quoted=!quoted
+ else if(!quoted&&(c===','||c==='\n')){row.push(field.trim());field='';if(c==='\n'){rows.push(row);row=[]}}
+ else field+=c
+ }
+ if(quoted)throw Error('Check CSV quotation marks.')
+ return rows
+}
+function isoDay(v){
+ const s=String(v||'').trim()
+ if(/^\d{4}-\d\d-\d\d$/.test(s))return s
+ const m=/^(\d{1,2})[- /]([A-Za-z]+|\d{1,2})[- /](\d{2,4})$/.exec(s)
+ if(!m)return ''
+ const month=Number(m[2])||'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(m[2].slice(0,3).toLowerCase())+1
+ return m[3].padStart(4,'20')+'-'+String(month).padStart(2,'0')+'-'+m[1].padStart(2,'0')
+}
+export function compareFG(fg,inv,date){
+ const n=v=>Number(String(v||'0').replaceAll(',','')),map=new Map(),issues=[],seen=new Set()
+ let col=-1,day=''
+ if(!fg[1]||!/^invoice no/i.test(inv[0]?.[1]||''))throw Error('Use the monthly FG sheet and Dispatch CSV with headers.')
+ fg[1].forEach((v,i)=>{day=isoDay(fg[0][i])||day;if(day===date&&/^disp(atch)?$/i.test(v))col=i})
+ if(col<0)throw Error('No DISP column for '+date+'. Check the FG month.')
+ function add(code,customer,name,q,no,row){
+ let key=code.toUpperCase().trim()
+ if(!key||/^(NIL|NA|N\/A|-)$/.test(key)){key='Missing code · '+(no||'FG '+row);issues.push(key)}
+ if(!Number.isFinite(q)||q<0){issues.push('Check '+(no||'FG row '+row)+' / '+key+' / '+q);return}
+ if(!map.has(key))map.set(key,{code:key,customers:new Set(),items:new Set(),fg:0,erp:0,nos:new Set(),refs:[]})
+ const r=map.get(key);r.customers.add(customer);r.items.add(name)
+ if(no){r.erp+=q;r.nos.add(no)}else{r.fg+=q;r.refs.push(row)}
+ }
+ fg.slice(2).forEach((r,i)=>{if(!r[col]||/^total/i.test(r[3]||'')||n(r[col])===0)return;add(r[3]||'',r[1],r[2],n(r[col]),'',i+3)})
+ const status=inv[0].findIndex(v=>/^(invoice )?status$/i.test(v))
+ for(const r of inv.slice(1)){
+ if(isoDay(r[0])!==date||/cancel|void|draft/i.test(r[status]||''))continue
+ const no=r[1],codes=(r[7]||'').split(','),items=(r[6]||'').split(';').map(v=>/^(.*?)\s+x\s*([\d,.]+)\s*$/i.exec(v))
+ if(!no||seen.has(no)) {issues.push('Missing or repeated invoice '+no);continue}
+ seen.add(no)
+ if(items.length!==codes.length||items.some(x=>!x)||items.reduce((s,x)=>s+n(x[2]),0)!==n(r[8])){issues.push('Check item split on '+no);continue}
+ items.forEach((x,i)=>{if(!/freight|unloading/i.test(x[1])&&!/^(PI09999|SA05007)$/i.test(codes[i].trim()))add(codes[i],r[2],x[1].trim(),n(x[2]),no)})
+ }
+ if(!seen.size)issues.push('No invoice records for this date. Check sync.')
+ if(status<0)issues.push('No invoice status column. Verify cancellations separately.')
+ const rows=Array.from(map.values(),r=>[r.code,r.fg,r.erp,r.erp-r.fg,r.code.startsWith('Missing code')?'Check code':!r.fg?'Invoice only':!r.erp?'FG only':r.erp!==r.fg?'Qty mismatch':'Matched',[...r.customers].join(' / '),[...r.nos].join(', '),r.refs.join(', '),[...r.items].join(' / ')]).sort((a,b)=>Math.abs(b[3])-Math.abs(a[3]))
+ return {rows,issues,count:seen.size}
+}
+function differencePanel(root,today){
+ const wrap=root.getElementById('difference')
+ wrap.innerHTML=`<summary style="cursor:pointer;font-weight:700">FG vs Invoice Difference · Open report</summary>
+ <p>Download the monthly FG STOCK IN HAND tab and Production Planning → Dispatch as CSV. Select both files here. This check stays on your device.</p>
+ <label>Date <input id="when" type="date" value="${today}"></label><label>FG CSV <input id="fg" type="file" accept=".csv"></label><label>Dispatch CSV <input id="iv" type="file" accept=".csv"></label>
+ <button id="run">Compare</button><button id="out" disabled>Download report</button>
+ <p id="stats"></p><small id="warn"></small>
+ <input id="find" type="search" placeholder="Customer, item or invoice"><label><input id="only" type="checkbox" checked>Differences only</label>
+ <div style="overflow:auto;max-height:45vh"><table><thead></thead><tbody></tbody></table></div>`
+ const el=id=>wrap.querySelector('#'+id),body=wrap.querySelector('tbody'),head=wrap.querySelector('thead').insertRow()
+ const cols=['Item code','FG dispatch','Invoice qty','Invoice − FG','Result','Customer','Invoices','FG rows','Description']
+ cols.forEach(v=>{const t=document.createElement('th');t.textContent=v;head.append(t)})
+ let list=[],seq=0
+ function draw(){body.replaceChildren();for(const r of list){if(el('only').checked&&!r[3]||!r.join(' ').toLowerCase().includes(el('find').value.toLowerCase().trim()))continue
+ const tr=body.insertRow();r.forEach((v,i)=>{const c=tr.insertCell();c.textContent=v;if(i===3&&v)c.style.color='#a53812'})}}
+ el('only').onchange=el('find').oninput=draw
+ function clear(){seq++;list=[];draw();el('out').disabled=true;el('stats').textContent=el('warn').textContent=''}
+ for(const k of ['when','fg','iv'])el(k).onchange=clear
+ el('run').onclick=async()=>{
+ clear();const id=seq
+ try{
+ if(!el('fg').files.length||!el('iv').files.length||!el('when').value)throw Error('Select both CSV files and the date.')
+ const [fg,iv]=await Promise.all(['fg','iv'].map(async k=>readCSV(await el(k).files[0].text())))
+ if(seq!==id)return
+ const result=compareFG(fg,iv,el('when').value);list=result.rows
+ const total=i=>list.reduce((a,r)=>a+r[i],0).toLocaleString('en-IN')
+ el('stats').textContent=result.count+' invoices · FG '+total(1)+' · Invoice '+total(2)+' · Net difference '+total(3)+' · '+list.filter(r=>r[3]).length+' unmatched codes'
+ el('warn').textContent='Totals by item code across customers. Freight excluded. '+result.issues.join(' • ')
+ draw();el('out').disabled=!list.length
+ }catch(e){el('stats').textContent=e.message}}
+ el('out').onclick=()=>{
+ const day=el('when').value,lines=[['Date',...cols],...list.map(r=>[day,...r])]
+ const csv=lines.map(r=>r.map(v=>'"'+String(v).replace(/^(\s*[=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
+ const a=document.createElement('a');a.download='FG_Invoice_'+day+'.csv';a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+ }
 }
