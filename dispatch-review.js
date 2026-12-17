@@ -301,7 +301,7 @@ function differencePanel(root,today){
  wrap.innerHTML=`<summary style="cursor:pointer;font-weight:700">FG vs Invoice Difference · Open report</summary>
  <p>Download the monthly FG STOCK IN HAND tab and Production Planning → Dispatch as CSV. Select both files here. This check stays on your device.</p>
  <label>Date <input id="when" type="date" value="${today}"></label><label>FG CSV <input id="fg" type="file" accept=".csv"></label><label>Dispatch CSV <input id="iv" type="file" accept=".csv"></label>
- <button id="run">Compare</button><button id="out" disabled>Download report</button>
+ <button id="run">Compare</button><button id="out" disabled>Download mismatches only</button>
  <p id="stats"></p><small id="warn"></small>
  <input id="find" type="search" placeholder="Customer, item or invoice"><label><input id="only" type="checkbox" checked>Differences only</label>
  <div style="overflow:auto;max-height:45vh"><table><thead></thead><tbody></tbody></table></div>`
@@ -324,12 +324,12 @@ function differencePanel(root,today){
  const total=i=>list.reduce((a,r)=>a+r[i],0).toLocaleString('en-IN')
  el('stats').textContent=result.count+' invoices · FG '+total(1)+' · Invoice '+total(2)+' · Net difference '+total(3)+' · '+list.filter(r=>r[3]).length+' unmatched codes'
  el('warn').textContent='Totals by item code across customers. Freight excluded. '+result.issues.join(' • ')
- draw();el('out').disabled=!list.length
+ draw();el('out').disabled=!list.some(r=>r[3]!==0)
  }catch(e){el('stats').textContent=e.message}}
  el('out').onclick=()=>{
- const day=el('when').value,lines=[['Date',...cols],...list.map(r=>[day,...r])]
+ const day=el('when').value,lines=[['Date',...cols],...list.filter(r=>r[3]!==0).map(r=>[day,...r])]
  const csv=lines.map(r=>r.map(v=>'"'+String(v).replace(/^(\s*[=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
- const a=document.createElement('a');a.download='FG_Invoice_'+day+'.csv';a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+ const a=document.createElement('a');a.download='Mismatch_only_'+day+'.csv';a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
  }
 }
 
