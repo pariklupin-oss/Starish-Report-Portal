@@ -81,12 +81,12 @@ export function mount(host,owner,fetchRows,back,fetchDay){
  <div id="source"></div>
  <label>Customer <input type="search" id="customer" list="names" placeholder="Customer name"></label><datalist id="names"></datalist>
  <label>Item <input type="search" id="item" placeholder="Code, size, name or FG row"></label>
- <button id="clear">Clear filters</button><button id="print">Print review</button><button id="approve">Confirm marked rows</button><button id="csv">Download approved CSV</button>
- <small>Y · full shipment &nbsp; P · partial &nbsp; H · hold. Enter a reason or next date for P/H. Confirm applies across filters. Saved on this browser only, by date. No FG or ERP update.</small>
+ <button id="clear">Clear filters</button><button id="print">Print selected</button><button id="pdf">Download PDF</button><button id="approve">Confirm marked rows</button><button id="csv">Download approved CSV</button>
+ <small>Tick Print across customers. Y/P/H automatically ticks the row. Untick to omit it. Filters do not change print selection. Y · full shipment &nbsp; P · partial &nbsp; H · hold. Enter a reason or next date for P/H. Confirm applies across filters. Saved on this browser only, by date. No FG or ERP update.</small>
  <details ${typeof fetchDay==="function"?"open":"hidden"} style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
 <label>Verified FG closing <input type="date" id="closing"></label><button id="invoices">Check invoices</button>
 <small>From the day after verified closing through dispatch date. Item totals across customers. Freight excluded. Verify cancellations and returns. No stock deduction.</small>
-<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div id="tot"></div><div id="grid"><table><thead><tr><th>Ref</th><th>Customer</th><th>Item</th><th>FG</th><th>Y/P/H</th><th>Send qty</th><th>Reason / next date</th></tr></thead><tbody id="rows"></tbody></table></div>`
+<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Ref</th><th>Customer</th><th>Item</th><th>FG</th><th>Y/P/H</th><th>Send qty</th><th>Reason / next date</th></tr></thead><tbody id="rows"></tbody></table></div>`
  let plan,version=0,key,shown=[],day
  $('back').onclick=back
  function save(){try{localStorage.setItem(key,JSON.stringify(plan))}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
@@ -132,7 +132,11 @@ export function mount(host,owner,fetchRows,back,fetchDay){
  }
  $('invoices').onclick=checkInvoices
  $('closing').onchange=()=>{resetInvoices();localStorage.setItem('starish.cutoff:'+owner+day,$('closing').value)}
+ function printRows(){return plan.rows.filter(x=>plan.printFlags?.[x[5]]??!!plan.mark[x[5]]?.s)}
  function totals(){
+ const count=printRows().length
+ $('print').textContent='Print selected ('+count+')'
+ $('print').disabled=!count;$('pdf').disabled=!count
  const checked=plan.rows.filter(x=>valid(x[3],plan.mark[x[5]]))
  $('tot').textContent=shown.length+' shown · '+checked.length+' / '+plan.rows.length+' reviewed · Send qty '+checked.reduce((s,x)=>s+plan.mark[x[5]].n,0)+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
  $('csv').disabled=!plan.approved
@@ -150,20 +154,25 @@ export function mount(host,owner,fetchRows,back,fetchDay){
  const [c,name,code,q,,id]=x,tr=$('rows').insertRow(),s=document.createElement('select'),n=document.createElement('input'),r=document.createElement('input'),d=plan.mark[id]
  for(const k of ['','Y','P','H'])s.add(new Option(k,k))
  s.value=d?.s||'';n.type='number';n.min=0;n.max=q;n.value=d?.n??'';n.disabled=s.value!=='P';r.value=d?.r||''
- for(const v of [ref(x),c,code+' · '+name,q,s,n,r])tr.insertCell().append(v)
+ const tick=document.createElement('input')
+ tick.type='checkbox';tick.checked=plan.printFlags?.[id]??!!d?.s
+ tick.setAttribute('aria-label','Print '+c+' '+code+' row '+ref(x))
+ function remember(){plan.printFlags??={};plan.printFlags[id]=tick.checked}
+ tick.onchange=()=>{remember();save();totals()}
+ for(const v of [tick,ref(x),c,code+' · '+name,q,s,n,r])tr.insertCell().append(v)
  function edit(){
  n.disabled=s.value!=='P'
  if(s.value!=='P')n.value=s.value==='Y'?q:s.value==='H'?0:''
  if(s.value)plan.mark[id]={s:s.value,n:Number(n.value),r:r.value};else delete plan.mark[id]
  plan.approved='';save();totals()
  }
- s.onchange=()=>{if(s.value==='P')n.value='';edit()};n.oninput=r.oninput=edit
+ s.onchange=()=>{tick.checked=!!s.value;remember();if(s.value==='P')n.value='';edit()};n.oninput=r.oninput=edit
  }
  filter()
  }
  function replace(rows,source){
  if(!rows.length)return alert('No positive FG rows found. Existing review retained.')
- if(Object.keys(plan.mark).length&&!confirm('Replace this date’s review and clear its decisions? Download any approved CSV first.'))return
+ if((Object.keys(plan.mark).length||printRows().length)&&!confirm('Replace this date’s review and clear its decisions and print selections? Download any approved CSV first.'))return
  plan={rows,source,mark:{}};save();draw()
  }
  async function refresh(){
@@ -204,17 +213,26 @@ export function mount(host,owner,fetchRows,back,fetchDay){
  }
  const values=x=>{const d=plan.mark[x[5]];return [ref(x),x[0],x[2]+' · '+x[1],x[3],d?.s||'',d?.n??'',d?.r||'']}
  const cols=['Ref','Customer','Item','FG','Y/P/H','Send qty','Reason / next date']
+ $('pdf').onclick=()=>{
+ const chosen=printRows()
+ if(!chosen.length)return
+ try{
+ const status=plan.approved&&chosen.every(x=>plan.mark[x[5]])?'Confirmed rows · '+plan.approved:'Draft for review'
+ const blob=dispatchPDF(day,cols,chosen.map(values),status)
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='Dispatch_Plan_'+day+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ }catch(e){alert('PDF export failed: '+e.message+'. Use Print selected and Save as PDF.')}
+ }
  $('print').onclick=()=>{
- if(!shown.length)return alert('No matching items')
+ const chosen=printRows();if(!chosen.length)return alert('Tick at least one item to print.')
  const w=window.open('','_blank');if(!w)return alert('Allow print pop-ups for this portal.')
  const doc=w.document;doc.title='Dispatch '+day
  const style=doc.createElement('style');style.textContent='@page{size:A4 landscape;margin:10mm}body{font:10pt Arial;color:#14334a}table{width:100%;border-collapse:collapse}td,th{padding:5px;border:1px solid #9aafb9;height:9mm}td:nth-child(7){width:19%}tr{break-inside:avoid}th{background:#eef5f5}'
  doc.head.append(style)
- const title=doc.createElement('h2');title.textContent='STARISH  /  Dispatch review  ·  '+day+'  /  '+shown.length+' lines'
+ const title=doc.createElement('h2');title.textContent='STARISH  /  Dispatch review  ·  '+day+'  /  '+chosen.length+' lines'
  const table=doc.createElement('table');doc.body.append(title,plan.source,doc.createElement('br'),'Y = full, P = partial, H = hold. Verify oldest eligible stock. Write reason or next date for P/H.',table)
  const hr=table.createTHead().insertRow();for(const col of cols){const th=doc.createElement('th');th.textContent=col;hr.append(th)}
  const body=table.createTBody()
- for(const x of shown){const tr=body.insertRow();values(x).forEach((v,i)=>tr.insertCell().textContent=i===4&&!v?'Y / P / H':v)}
+ for(const x of chosen){const tr=body.insertRow();values(x).forEach((v,i)=>tr.insertCell().textContent=i===4&&!v?'Y / P / H':v)}
  doc.body.append(doc.createElement('br'),'Dispatch in-charge ___________________    Time __________    Plant Head _____________________');w.print()
  }
  $('csv').onclick=()=>{
@@ -313,4 +331,63 @@ function differencePanel(root,today){
  const csv=lines.map(r=>r.map(v=>'"'+String(v).replace(/^(\s*[=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
  const a=document.createElement('a');a.download='FG_Invoice_'+day+'.csv';a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
  }
+}
+
+// A4 landscape. Render using browser fonts so local scripts and symbols survive export.
+export function dispatchPDF(day,cols,rows,stamp){
+ const canvas=document.createElement('canvas');canvas.width=2526;canvas.height=1785
+ const ctx=canvas.getContext('2d');ctx.scale(3,3)
+ const navy='#15354a',green='#086a62',edges=[26,67,194,437,497,555,619,816]
+ function font(size,bold=false){ctx.font=(bold?'bold ':'')+size+'px Arial, sans-serif'}
+ function label(s,x,y,color=navy){ctx.fillStyle=color;ctx.fillText(String(s),x,y)}
+ function wrap(value,width){
+ let line='',lines=[]
+ for(const word of String(value).split(/\s+/)){
+ if(line&&ctx.measureText(line+' '+word).width>width){lines.push(line);line=''}
+ if(line)line+=' '
+ for(const char of word){if(ctx.measureText(line+char).width>width){lines.push(line);line=''}line+=char}
+ }
+ lines.push(line);return lines
+ }
+ const pages=[[]];let used=0
+ font(9)
+ for(const row of rows){
+ const cells=row.map((v,i)=>wrap(i===4&&!v?'Y / P / H':v,edges[i+1]-edges[i]-12))
+ const height=Math.max(31,12+11*Math.max(...cells.map(c=>c.length)))
+ if(height>434)throw Error('Please shorten the note for row '+row[0])
+ if(used+height>434){pages.push([]);used=0}
+ pages.at(-1).push({cells,height});used+=height
+ }
+ let bytes=0;const parts=[],offsets=[0],enc=new TextEncoder()
+ function add(v){const b=typeof v==='string'?enc.encode(v):v;parts.push(b);bytes+=b.length}
+ function obj(id){offsets[id]=bytes;add(id+' 0 obj\n')}
+ add('%PDF-1.4\n');obj(1);add('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+ obj(2);add('<< /Type /Pages /Count '+pages.length+' /Kids ['+pages.map((_,i)=>(3+i*3)+' 0 R').join(' ')+'] >>\nendobj\n')
+ pages.forEach((page,i)=>{
+ ctx.fillStyle='white';ctx.fillRect(0,0,842,595)
+ font(10,true);label('STARISH   /   DISPATCH PLANNING',26,24,green);label('PAGE '+(i+1)+' / '+pages.length,741,24)
+ font(18,true);label('Dispatch plan  |  '+day,26,47)
+ font(10,true);label(rows.length+' selected   |   Send qty '+rows.reduce((a,r)=>a+Number(r[5]),0).toLocaleString('en-IN'),570,47)
+ font(9);label('Y = Full     P = Partial     H = Hold      |      Verify stock and oldest eligible lot before loading.',26,65)
+ label(stamp,570,65,green)
+ ctx.fillStyle=navy;ctx.fillRect(26,76,790,24);font(9,true)
+ cols.forEach((col,j)=>label(j===4?'Y / P / H':col,edges[j]+6,91,'white'))
+ let y=100;font(9);ctx.strokeStyle='#b6cbd1';ctx.lineWidth=0.45
+ page.forEach(({cells,height},index)=>{
+ ctx.fillStyle=index%2?'#eff6f7':'white';ctx.fillRect(26,y,790,height)
+ cells.forEach((lines,j)=>{ctx.strokeRect(edges[j],y,edges[j+1]-edges[j],height);lines.forEach((line,k)=>label(line,edges[j]+6,y+15+11*k))})
+ y+=height
+ })
+ font(10,true);label('Dispatch in-charge _________________________       Time ______________       Plant Head _________________________',26,565)
+ const base=3+i*3
+ obj(base);add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /XObject << /Sheet '+(base+2)+' 0 R >> >> /Contents '+(base+1)+' 0 R >>\nendobj\n')
+ const stream='q 842 0 0 595 0 0 cm /Sheet Do Q\n'
+ obj(base+1);add('<< /Length '+stream.length+' >>\nstream\n'+stream+'endstream\nendobj\n')
+ const img=Uint8Array.from(atob(canvas.toDataURL('image/jpeg',0.94).split(',')[1]),c=>c.charCodeAt(0))
+ obj(base+2);add('<< /Type /XObject /Subtype /Image /ColorSpace /DeviceRGB /BitsPerComponent 8 /Width 2526 /Height 1785 /Filter /DCTDecode /Length '+img.length+' >>\nstream\n');add(img);add('\nendstream\nendobj\n')
+ })
+ const pos=bytes;add('xref\n0 '+offsets.length+'\n0000000000 65535 f \n')
+ offsets.slice(1).forEach(x=>add(String(x).padStart(10,'0')+' 00000 n \n'))
+ add('trailer\n<< /Root 1 0 R /Size '+offsets.length+' >>\nstartxref\n'+pos+'\n%%EOF\n')
+ return new Blob(parts,{type:'application/pdf'})
 }
