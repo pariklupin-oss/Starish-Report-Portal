@@ -128,19 +128,33 @@ function floorRoute(p){
  if(/LOAD|DISPATCH/i.test(p))return 'Loading'
  return 'Other'
 }
-function floorModel(raw,refs,moves,now){
+function floorModel(raw,refs,moves,now,closed={}){
+ const diffs=[]
+ const status=x=>String(x.d['ERP Status']||'').trim().toLowerCase()
+ const final=s=>/^(closed|completed|complete|finished|cancelled|canceled)$/i.test(String(s||'').trim())
+ const sum=(xs,k)=>xs.reduce((n,x)=>n+x[k],0)
+ function resolved(xs){
+  if(xs.some(x=>final(x.d['Process Status'])||final(status(x))))return true
+  if(!xs.length||xs.some(x=>!x.input&&status(x)!=='submitted'))return false
+  const plan=Math.max(...xs.map(x=>num(x.d['Plan Qty'])))
+  if(plan>0&&sum(xs,'out')>=plan&&!xs.some(x=>status(x)==='partial'))return true
+  const last=xs.slice().sort((a,b)=>(a.end||0)-(b.end||0)).pop()
+  return status(last)==='submitted'&&xs.every(x=>['submitted','partial'].includes(status(x)))
+ }
  const groups=new Map(), seen=new Set(),rows=[],samples={Printing:[],Manual:[]},notes=[]
  for(const rec of raw){
   const d=rec.data,wo=String(d?.['WO No']||'').trim()
   if(!wo||rec.row_id&&seen.has(rec.row_id))continue
   if(rec.row_id)seen.add(rec.row_id)
   const p=d['Process Name']||d['Machine Name']||'',kind=floorRoute(p),[start,end]=floorTimes(d)
-  const out=num(d['Production Qty']),input=num(d['Input Qty'])||(out+num(d['Rej Qty']))
-  if(!groups.has(wo))groups.set(wo,[])
-  groups.get(wo).push({d,p,kind,start,end,out,input,seq:num(d['Route Sequence']),pal:num(d['No of Pallets']),id:rec.row_id})
+  const out=num(d['Production Qty']),input=num(d['Input Qty'])||(out+num(d['Rej Qty']??d['Rejection Qty']))
+  const key=JSON.stringify([wo,String(d['JC No']||'').trim()])
+  if(!groups.has(key))groups.set(key,[])
+  groups.get(key).push({wo,d,p,kind,start,end,out,input,seq:num(d['Route Sequence'])||({Boardline:1,Printing:2,Manual:3,Other:4,Loading:5}[kind]||6),pal:num(d['No of Pallets']),id:rec.row_id})
  }
  const refMap=new Map(refs.map(j=>[j.wo,j]))
- for(const [wo,g] of groups){
+ for(const g of groups.values()){
+  const wo=g[0].wo
   const corr=g.filter(x=>x.kind==='Boardline'&&x.out>0).sort((a,b)=>a.end-b.end)
   if(!corr.length)continue
   const ref=refMap.get(wo),base=corr[0].d,ups=num(base.UPS)||(ref?.pend_boards>0?Math.round((ref.corr-ref.printed)/ref.pend_boards):0)
@@ -150,7 +164,7 @@ function floorModel(raw,refs,moves,now){
   if(first==='Other'&&!stages.length&&g.some(x=>x.kind==='Auto'&&/OQC|QUALITY|OUTWAR/i.test(x.p))&&!dest)first='Loading'
   if(!ups||corr.some(x=>num(x.d.UPS)&&num(x.d.UPS)!==ups)){notes.push(wo+' • check UPS');continue}
   for(const x of stages)if(samples[x.kind]&&x.input>0&&x.end<=now&&x.end>=now-604800000&&x.end>x.start)samples[x.kind].push([x.start,x.end,x.input/ups])
-  const done=stages.filter(x=>x.input>0)
+  
   const manualPrint=first==='Manual'&&stages.some(x=>x.kind==='Printing')
   const total=corr.reduce((s,x)=>s+x.out,0),pals=corr.reduce((s,x)=>s+x.pal,0)
   const mixed=new Set(corr.map(x=>String(x.d.Destination||'').trim().toLowerCase()).filter(Boolean)).size>1
@@ -158,8 +172,22 @@ function floorModel(raw,refs,moves,now){
    notes.push(wo+' • verify route / '+(dest||stages[0]?.p||'unknown'));continue
   }
   const stage=stages.filter(x=>x.kind===first&&x.seq===stages[0]?.seq)
-  let used=first==="Loading"?0:stage.reduce((s,x)=>s+x.input,0)
-  if(used>total)notes.push(wo+' • input exceeds Boardline output')
+  const woClosed=/^(true|1|closed)$/i.test(String(closed[wo]?.closed))||g.some(x=>final(x.d['WO Status'])||final(x.d['Job Status'])||final(x.d['JC Status']))
+  const printStages=stages.filter(x=>x.kind==='Printing')
+  const print=printStages.filter(x=>x.seq===printStages[0]?.seq)
+  const downstream=stages.some(x=>x.seq>(print[0]?.seq||stage[0]?.seq)&&x.kind!=='Loading'&&resolved(stages.filter(y=>y.seq===x.seq)))
+  const after=(source,target)=>target.length&&!target.some(x=>final(x.d['Process Status'])||final(status(x)))&&source.some(x=>x.end>Math.max(...target.map(t=>t.end||0)))
+  const finished=woClosed||downstream||(resolved(print)&&!after(corr,print))
+  function balance(source,target,route,complete,returned=false){
+   let used=sum(target,'input')
+   const output=sum(source,'out'),delta=output-used
+   if(delta&&(complete||delta<0))diffs.push({wo,route,output,used,delta,reason:woClosed?'WO closed / complete':complete?'Process complete':'Input exceeds output'})
+   if(complete)return
+   for(const x of source){
+    const n=Math.min(used,x.out);used-=n
+    add(x,route,x.out-n,returned)
+   }
+  }
   function add(x,route,units,returned=false){
    if(units<=0)return
    const key=JSON.stringify([wo,x.id||x.end]),boards=Math.ceil(units/ups)
@@ -171,13 +199,15 @@ function floorModel(raw,refs,moves,now){
    const left=count-shifted,area=ref?.pallets>0?ref.sqft/ref.pallets*left:0
    rows.push({wo,customer:base.Customer||'',route,returned,key,count,left,boards:shifted?Math.ceil(boards*left/count):boards,end:x.end,area,manualPrint})
   }
-  for(const x of corr){const n=Math.min(used,x.out);used-=n;add(x,first,x.out-n)}
+  if(first==='Loading'){
+   if(!woClosed&&!resolved(stage))for(const x of corr)add(x,first,x.out)
+   continue
+  }
+  balance(corr,stage,first,finished||(resolved(stage)&&!after(corr,stage)))
   if(manualPrint){
-   const lastManual=Math.max(...stages.filter(x=>x.kind==='Manual'&&x.seq<stages.find(y=>y.kind==='Printing').seq).map(x=>x.seq))
-   let printed=done.filter(x=>x.kind==='Printing').reduce((s,x)=>s+x.input,0)
-   for(const x of stages.filter(x=>x.kind==='Manual'&&x.seq===lastManual&&x.out>0).sort((a,b)=>a.end-b.end)){
-    const n=Math.min(printed,x.out);printed-=n;add(x,'Printing',x.out-n,true)
-   }
+   const lastManual=Math.max(...stages.filter(x=>x.kind==='Manual'&&x.seq<print[0].seq).map(x=>x.seq))
+   const manual=stages.filter(x=>x.kind==='Manual'&&x.seq===lastManual&&x.out>0).sort((a,b)=>a.end-b.end)
+   if(manual.length)balance(manual,print,'Manual → Printing',woClosed||downstream||(finished&&!after(manual,print)),true)
    if(!Number.isFinite(lastManual)||lastManual!==stage[0]?.seq)notes.push(wo+' • verify manual sequence')
   }
  }
@@ -190,29 +220,34 @@ function floorModel(raw,refs,moves,now){
  const queue={Manual:0,Printing:0}
  rows.sort((a,b)=>(a.end||Infinity)-(b.end||Infinity))
  for(const r of rows)if(rates[r.route]){queue[r.route]+=60*r.boards/rates[r.route];r.eta=Math.ceil(queue[r.route])}
- return {rows,rates,notes}
+ return {rows,rates,notes,diffs}
 }
 function autoFloor(host){
  const key='starish.floor.loading.v2'
- let raw=null,stamp='',error='',busy=false
+ let raw=null,closed={},stamp='',error='',busy=false
  const body=host.querySelector('[data-balance]')
  function render(){
   let moves={}
   try{moves=JSON.parse(localStorage.getItem(key)||'{}')}catch{error='Local loading data unavailable'}
-  const {rows,rates,notes}=floorModel(raw||[],S.data?.jobs||[],moves,Date.now())
+  const {rows,rates,notes,diffs}=floorModel(raw||[],S.data?.jobs||[],moves,Date.now(),closed)
   const sum=k=>rows.reduce((s,x)=>s+x[k],0),jobs=new Set(rows.map(x=>x.wo)).size
   const by=k=>rows.filter(x=>x.route===k).reduce((s,x)=>s+x.left,0)
   const missing=rows.filter(x=>!x.left).length
   body.innerHTML=`<div class="bf-top"><h2>Boardline Floor</h2><button class="bf-btn" data-update ${busy?'disabled':''}>Refresh</button> ${busy?'Reading Production App…':esc(stamp)}</div>
   ${error?'<div class="bf-err">'+esc(error)+' • Do not rely on this balance.</div>':''}
-  <p>Based on saved production entries only. Running jobs may still appear in full until the operator submits. Loading confirmations apply only in this browser.</p>
+  <p>${raw?'ERP closure checked on refresh.':''} Partial balance uses saved input including rejection. Running jobs may still appear in full until the operator submits. Loading confirmations apply only in this browser.</p>
   ${!raw?'':`<div style="display:flex;gap:10px;flex-wrap:wrap">${[['Pending jobs',jobs],['Est. pallets',sum('left')+(missing?' + unknown':'')],['Boards',fmt(sum('boards'))],['Known area',fmt(sum('area'))+' ft²'+(rows.some(x=>!x.area)?' · partial':'')]].map(([k,v])=>'<div class="bf-card" style="flex:1;min-width:130px">'+k+'<h2>'+v+'</h2></div>').join('')}</div>
   <p><b>Pallets</b> · Printing ${by('Printing')} · Manual ${by('Manual')} · Loading ${by('Loading')} · Unknown count on ${missing} batches</p>
   <p>7-day active rates from available entries (boards/h) · Printing ${fmt(rates.Printing)||'—'} · Manual ${fmt(rates.Manual)||'—'}. FIFO estimates exclude future stops and setup.</p>
   <div style="overflow:auto"><table class="bf-t" style="white-space:nowrap;width:100%"><thead><tr><th>WO / Customer</th><th>Next</th><th>Boards</th><th>Est. pallets</th><th>Last stage end · IST</th><th>Wait</th><th>Est. finish from now</th><th>Transfer</th></tr></thead><tbody>
   ${rows.map((r,i)=>{const age=(Date.now()-r.end)/36e5;return `<tr class="${age>=24?'r-red':''}"><td>${esc(r.wo)}<small>${esc(r.customer)}</small></td><td>${r.returned?'Manual → Printing (assumed return)':r.route==='Manual'&&r.manualPrint?'Manual → Printing':r.route}</td><td>${fmt(r.boards)}</td><td>${r.left||'—'}</td><td>${r.end?new Date(r.end).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'—'}</td><td>${age>=0?age.toFixed(1)+' h':'—'}</td><td>${r.eta?r.eta+' min':'—'}</td><td>${r.route==='Loading'&&r.left?'<button class="bf-btn" data-transfer="'+i+'">Shifted to Loading</button>':''}</td></tr>`}).join('')}
   </tbody></table></div>
-  <p>Partial jobs use proportional pallet estimates. Automatic Strapping, Bundling and OQC do not release stock. Only jobs available in the Production App feed are covered.</p>
+  <p>Partial jobs use proportional pallet estimates. The last submitted lot closes a stage when all its entries are submitted or partial and no later source lot is waiting. Automatic Strapping, Bundling and OQC do not release stock. Only jobs available in the Production App feed are covered.</p>
+  <details style="margin:14px 0;border:1px solid #d5dfe5;padding:12px;background:white"><summary style="cursor:pointer;font-weight:700">Quantity Difference (${diffs.length})</summary>
+  <p>Source output minus next input in production units, before UPS conversion. Check the entries before adjusting stock. These differences do not add pallets or area.</p>
+  <div style="overflow:auto"><table class="bf-t" style="width:100%"><thead><tr><th>WO</th><th>Next process</th><th>Output</th><th>Input</th><th>Difference</th><th>Reason</th></tr></thead><tbody>
+  ${diffs.map(d=>'<tr><td>'+esc(d.wo)+'</td><td>'+esc(d.route)+'</td><td>'+fmt(d.output)+'</td><td>'+fmt(d.used)+'</td><td>'+fmt(d.delta)+'</td><td>'+esc(d.reason)+'</td></tr>').join('')}
+  </tbody></table></div></details>
   <details><summary>Review exceptions (${notes.length})</summary>${notes.map(esc).join('<br>')}</details>
   <details><summary>Local loading confirmations</summary>${Object.keys(moves).map((k,i)=>'<p>'+esc(k)+' · '+num(moves[k])+' <button class="bf-btn" data-reset="'+i+'">Undo batch transfers</button></p>').join('')}</details>`}`
   body.querySelector('[data-update]').onclick=refresh
@@ -227,8 +262,17 @@ function autoFloor(host){
   if(busy)return
   busy=true;render()
   try{const data=await rpc('pv3_list_jobs');if(!Array.isArray(data)||!data.some(x=>x.data?.['WO No']))throw Error('No usable production records')
+   const probe=floorModel(data,S.data?.jobs||[],{},Date.now())
+   const ids=[...new Set(probe.rows.map(r=>r.wo))]
+   const states={}
+   for(let i=0;i<ids.length;i+=80){
+    const part=await rpc('pv3_wo_closed_state',{p_wos:ids.slice(i,i+80)})
+    if(!part||typeof part!=='object'||Array.isArray(part))throw Error('ERP closure check unavailable')
+    Object.assign(states,part)
+   }
+   closed=states
    raw=data;error='';stamp='Last read '+new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST'
-  }catch(e){error=e.message}finally{busy=false;render()}
+  }catch(e){raw=null;stamp='';error=e.message}finally{busy=false;render()}
  }
  refresh()
  const timer=setInterval(()=>{if(!host.isConnected)clearInterval(timer);else if(!host.hidden&&!document.hidden)refresh()},180000)
