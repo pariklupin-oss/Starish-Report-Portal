@@ -87,8 +87,8 @@ function draw(){if(!root||!root.isConnected)return;
  root.innerHTML='<div id="dispatchRoot"></div>'
  const host=root.querySelector('#dispatchRoot')
  const end=Date.now()+19800000,iso=t=>new Date(t).toISOString().slice(0,10)
- import('./dispatch-review.js?v=1').then(m=>{
- if(host.isConnected)m.mount(host,S.data.name,()=>rpc('planfg_data',{p_code:code,p_from:iso(end-29*86400000),p_to:iso(end)}),()=>{S.view='';draw()})
+ import('./dispatch-review.js?v=2').then(m=>{
+ if(host.isConnected)m.mount(host,S.data.name,(from,to)=>rpc('planfg_data',{p_code:code,p_from:from,p_to:to}),()=>{S.view='';draw()})
  }).catch(e=>{host.textContent=e.message})
  return
  }
