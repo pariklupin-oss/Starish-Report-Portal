@@ -30,14 +30,14 @@ function byGroup(L){const G={};L.forEach(r=>{(G[r.process]=G[r.process]||[]).pus
 
 function draw(){const el=S.root;if(!el)return;const G=groups(),L=shown(),B=byGroup(L);
   el.innerHTML=CSS+`<div class="mjs"><div class="card"><h2>Manual Job Sheet</h2>
-  <p class="muted">Pending jobs on manual and semi-auto machines with plan date today or earlier. "Done" is the qty already entered in the app for that process, so each day only the balance is left. Print one A4 sheet per process, the operator writes today's qty, then the qty is entered in the app.</p>
+  <p class="muted">Pending jobs on manual and semi-auto machines with plan date today or earlier. "Done" is the qty already entered in the app for that process, so each day only the balance is left. All processes print on one A4 sheet, grouped by process, the operator writes today's qty, then the qty is entered in the app.</p>
   <div class="chips">${Object.keys(G).map(p=>`<label class="${S.off[p]?'':'on'}"><input type="checkbox" data-g="${esc(p)}" ${S.off[p]?'':'checked'}>${esc(tc(p))} (${G[p].length})</label>`).join('')||'<span class="muted">'+(S.busy?'Loading…':'No pending manual jobs.')+'</span>'}</div>
   <div class="bar"><label>Search<input id="mjsQ" value="${esc(S.q)}" placeholder="WO, job card, customer, item"></label>
    <label style="flex-direction:row;align-items:center;gap:6px;color:#263238"><input type="checkbox" id="mjsReady" ${S.ready?'checked':''}>Only jobs where the previous process has qty</label>
    <label>Blank rows<input id="mjsBlank" type="number" min="0" max="20" value="${S.blank}" style="width:70px"></label>
    <button type="button" id="mjsPrint" class="pri">Print / Save PDF (A4)</button><button type="button" class="secondary" id="mjsCsv">Download Excel (CSV)</button><button type="button" class="secondary" id="mjsRe">${S.busy?'Loading…':'Refresh'}</button></div>
   ${S.err?`<p style="color:#c62828">${esc(S.err)}</p>`:''}
-  ${Object.entries(B).map(([p,rows])=>`<h3>${esc(tc(p))} · ${rows.length} jobs · balance ${fmt(rows.reduce((a,r)=>a+num(r.balance),0))}</h3><div class="table-wrap"><table><thead><tr><th>WO No</th><th>Job card</th><th>Customer</th><th>Item</th><th>Plan date</th><th class="n">Plan qty</th><th>Previous process</th><th class="n">Done</th><th class="n">Balance</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.wo)}</td><td>${esc(r.jc)}</td><td>${esc(r.customer)}</td><td>${esc(r.item)}<small>${esc(r.code)}</small></td><td>${dmy(r.plan_date)}</td><td class="n">${fmt(r.plan)}</td><td>${esc(tc(r.prev_process||'—'))}<small>${r.prev_process?fmt(r.prev_qty)+' done':''}${r.ready?'':' <span class="wait">Waiting</span>'}</small></td><td class="n">${fmt(r.done)}</td><td class="n"><b>${fmt(r.balance)}</b></td></tr>`).join('')}</tbody></table></div>`).join('')}
+  ${Object.entries(B).map(([p,rows])=>`<h3>${esc(tc(p))} · ${rows.length} jobs · balance ${fmt(rows.reduce((a,r)=>a+num(r.balance),0))}</h3><div class="table-wrap"><table><thead><tr><th>Job card</th><th>Customer</th><th>Item</th><th>Plan date</th><th class="n">Plan qty</th><th>Previous process</th><th class="n">Done</th><th class="n">Balance</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.jc)}</td><td>${esc(r.customer)}</td><td>${esc(r.item)}<small>${esc(r.code)}</small></td><td>${dmy(r.plan_date)}</td><td class="n">${fmt(r.plan)}</td><td>${esc(tc(r.prev_process||'—'))}<small>${r.prev_process?fmt(r.prev_qty)+' done':''}${r.ready?'':' <span class="wait">Waiting</span>'}</small></td><td class="n">${fmt(r.done)}</td><td class="n"><b>${fmt(r.balance)}</b></td></tr>`).join('')}</tbody></table></div>`).join('')}
   ${!L.length&&S.rows.length?'<p class="muted">No job matches.</p>':''}</div></div>`;
   el.querySelectorAll('[data-g]').forEach(c=>c.onchange=()=>{S.off[c.dataset.g]=!c.checked;draw();});
   const q=el.querySelector('#mjsQ');q.oninput=()=>{S.q=q.value;const p=q.selectionStart;draw();const n=S.root.querySelector('#mjsQ');n.focus();n.setSelectionRange(p,p);};
@@ -45,11 +45,13 @@ function draw(){const el=S.root;if(!el)return;const G=groups(),L=shown(),B=byGro
   el.querySelector('#mjsBlank').onchange=e=>{S.blank=Math.max(0,Math.min(20,Math.round(num(e.target.value))));};
   el.querySelector('#mjsPrint').onclick=print;el.querySelector('#mjsCsv').onclick=csv;el.querySelector('#mjsRe').onclick=load;}
 
-function sheet(p,rows){const blank=Array.from({length:S.blank},()=>`<tr class="bl"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="box"></td><td></td></tr>`).join('');
-  return `<section><div class="hd"><div><b>STARISH AUTOPAC PVT LTD</b><h1>Manual Job Sheet — ${esc(tc(p))}</h1></div>
+function sheet(B){const cols=11;let n=0;
+  const body=Object.entries(B).map(([p,rows])=>`<tr class="grp"><td colspan="${cols}">${esc(tc(p))} — ${rows.length} jobs</td></tr>`+rows.map(r=>`<tr><td>${++n}</td><td>${esc(r.jc)}</td><td>${esc(r.customer)}</td><td>${esc(r.item)}<br><span class="c">${esc(r.code)}</span></td><td>${dmy(r.plan_date)}</td><td class="n">${fmt(r.plan)}</td><td>${esc(tc(r.prev_process||'—'))}${r.prev_process?'<br><b>'+fmt(r.prev_qty)+'</b>':''}${r.ready?'':' <i>(waiting)</i>'}</td><td class="n">${fmt(r.done)}</td><td class="n"><b>${fmt(r.balance)}</b></td><td class="box"></td><td></td></tr>`).join('')).join('');
+  const blank=Array.from({length:S.blank},()=>`<tr class="bl">${'<td></td>'.repeat(9)}<td class="box"></td><td></td></tr>`).join('');
+  return `<section><div class="hd"><div><b>STARISH AUTOPAC PVT LTD</b><h1>Manual Job Sheet</h1></div>
   <table class="info"><tr><td>Date: <b>${today()}</b></td><td>Shift: ________</td></tr><tr><td>Operator: ____________________</td><td>Machine: ____________</td></tr></table></div>
-  <table class="t"><thead><tr><th style="width:3%">#</th><th style="width:9%">WO No</th><th style="width:5%">Job card</th><th style="width:15%">Customer</th><th>Item</th><th style="width:7%">Plan date</th><th style="width:6%">Plan qty</th><th style="width:12%">Previous process (qty)</th><th style="width:6%">Done</th><th style="width:6%">Balance</th><th style="width:9%">Today's qty</th><th style="width:8%">Remarks</th></tr></thead>
-  <tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.wo)}</td><td>${esc(r.jc)}</td><td>${esc(r.customer)}</td><td>${esc(r.item)}<br><span class="c">${esc(r.code)}</span></td><td>${dmy(r.plan_date)}</td><td class="n">${fmt(r.plan)}</td><td>${esc(tc(r.prev_process||'—'))}${r.prev_process?'<br><b>'+fmt(r.prev_qty)+'</b>':''}${r.ready?'':' <i>(waiting)</i>'}</td><td class="n">${fmt(r.done)}</td><td class="n"><b>${fmt(r.balance)}</b></td><td class="box"></td><td></td></tr>`).join('')}${blank}</tbody></table>
+  <table class="t"><thead><tr><th style="width:3%">#</th><th style="width:5%">Job card</th><th style="width:17%">Customer</th><th>Item</th><th style="width:7%">Plan date</th><th style="width:6%">Plan qty</th><th style="width:13%">Previous process (qty)</th><th style="width:6%">Done</th><th style="width:6%">Balance</th><th style="width:9%">Today's qty</th><th style="width:8%">Remarks</th></tr></thead>
+  <tbody>${body}${blank}</tbody></table>
   <div class="ft"><span>Operator sign: ______________</span><span>Supervisor sign: ______________</span><span>Entered in app by: ______________</span></div></section>`;}
 
 function print(){const B=byGroup(shown());if(!Object.keys(B).length){alert('No job to print.');return;}
@@ -60,14 +62,14 @@ function print(){const B=byGroup(shown());if(!Object.keys(B).length){alert('No j
   .info td{font-size:11.5px;padding:2px 10px}
   table.t{width:100%;border-collapse:collapse;table-layout:fixed}.t th,.t td{border:1px solid #000;padding:4px 4px;font-size:10.5px;vertical-align:top;word-wrap:break-word}
   .t th{background:#e8e8e8;font-size:10px;text-align:left}.t td.n{text-align:right}.t .c{color:#444;font-size:9.5px}.t td.box{background:#fff;border:2px solid #000}
-  .t tr{page-break-inside:avoid;height:30px}.t tr.bl td{height:28px}thead{display:table-header-group}
+  .t tr{page-break-inside:avoid;height:30px}.t tr.grp td{background:#d9d9d9;font-weight:700;font-size:11px;height:auto;padding:3px 5px}.t tr.bl td{height:28px}thead{display:table-header-group}
   .ft{display:flex;justify-content:space-between;margin-top:14px;font-size:11px}
-  </style></head><body>${Object.entries(B).map(([p,r])=>sheet(p,r)).join('')}</body></html>`;
+  </style></head><body>${sheet(B)}</body></html>`;
   const w=window.open('','_blank');if(w){w.document.write(html);w.document.close();setTimeout(()=>{w.focus();w.print();},400);return;}
   const f=document.createElement('iframe');f.style.cssText='position:fixed;width:0;height:0;border:0';document.body.appendChild(f);f.contentDocument.write(html);f.contentDocument.close();setTimeout(()=>{f.contentWindow.print();setTimeout(()=>f.remove(),2000);},400);}
 
-function csv(){const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const L=[['Process','WO No','Job card','Customer','Item code','Item','Plan date','Plan qty','Previous process','Previous process qty','Done','Balance',"Today's qty",'Remarks'].map(q).join(',')];
-  shown().forEach(r=>L.push([tc(r.process),r.wo,r.jc,r.customer,r.code,r.item,dmy(r.plan_date),r.plan,tc(r.prev_process||''),r.prev_qty,r.done,r.balance,'',''].map(q).join(',')));
+function csv(){const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const L=[['Process','Job card','Customer','Item code','Item','Plan date','Plan qty','Previous process','Previous process qty','Done','Balance',"Today's qty",'Remarks'].map(q).join(',')];
+  shown().forEach(r=>L.push([tc(r.process),r.jc,r.customer,r.code,r.item,dmy(r.plan_date),r.plan,tc(r.prev_process||''),r.prev_qty,r.done,r.balance,'',''].map(q).join(',')));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+L.join('\n')],{type:'text/csv'}));a.download='manual_job_sheet_'+today()+'.csv';a.click();}
 
 async function load(){S.busy=true;S.err='';draw();try{S.rows=await rpc('manual_pending',{})||[];}catch(e){S.err='Could not load: '+e.message;}S.busy=false;draw();}
