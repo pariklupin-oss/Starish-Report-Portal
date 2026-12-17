@@ -298,39 +298,10 @@ export function compareFG(fg,inv,date){
 }
 function differencePanel(root,today){
  const wrap=root.getElementById('difference')
- wrap.innerHTML=`<summary style="cursor:pointer;font-weight:700">FG vs Invoice Difference · Open report</summary>
- <p>Download the monthly FG STOCK IN HAND tab and Production Planning → Dispatch as CSV. Select both files here. This check stays on your device.</p>
- <label>Date <input id="when" type="date" value="${today}"></label><label>FG CSV <input id="fg" type="file" accept=".csv"></label><label>Dispatch CSV <input id="iv" type="file" accept=".csv"></label>
- <button id="run">Compare</button><button id="out" disabled>Download mismatches only</button>
- <p id="stats"></p><small id="warn"></small>
- <input id="find" type="search" placeholder="Customer, item or invoice"><label><input id="only" type="checkbox" checked>Differences only</label>
- <div style="overflow:auto;max-height:45vh"><table><thead></thead><tbody></tbody></table></div>`
- const el=id=>wrap.querySelector('#'+id),body=wrap.querySelector('tbody'),head=wrap.querySelector('thead').insertRow()
- const cols=['Item code','FG dispatch','Invoice qty','Invoice − FG','Result','Customer','Invoices','FG rows','Description']
- cols.forEach(v=>{const t=document.createElement('th');t.textContent=v;head.append(t)})
- let list=[],seq=0
- function draw(){body.replaceChildren();for(const r of list){if(el('only').checked&&!r[3]||!r.join(' ').toLowerCase().includes(el('find').value.toLowerCase().trim()))continue
- const tr=body.insertRow();r.forEach((v,i)=>{const c=tr.insertCell();c.textContent=v;if(i===3&&v)c.style.color='#a53812'})}}
- el('only').onchange=el('find').oninput=draw
- function clear(){seq++;list=[];draw();el('out').disabled=true;el('stats').textContent=el('warn').textContent=''}
- for(const k of ['when','fg','iv'])el(k).onchange=clear
- el('run').onclick=async()=>{
- clear();const id=seq
- try{
- if(!el('fg').files.length||!el('iv').files.length||!el('when').value)throw Error('Select both CSV files and the date.')
- const [fg,iv]=await Promise.all(['fg','iv'].map(async k=>readCSV(await el(k).files[0].text())))
- if(seq!==id)return
- const result=compareFG(fg,iv,el('when').value);list=result.rows
- const total=i=>list.reduce((a,r)=>a+r[i],0).toLocaleString('en-IN')
- el('stats').textContent=result.count+' invoices · FG '+total(1)+' · Invoice '+total(2)+' · Net difference '+total(3)+' · '+list.filter(r=>r[3]).length+' unmatched codes'
- el('warn').textContent='Totals by item code across customers. Freight excluded. '+result.issues.join(' • ')
- draw();el('out').disabled=!list.some(r=>r[3]!==0)
- }catch(e){el('stats').textContent=e.message}}
- el('out').onclick=()=>{
- const day=el('when').value,lines=[['Date',...cols],...list.filter(r=>r[3]!==0).map(r=>[day,...r])]
- const csv=lines.map(r=>r.map(v=>'"'+String(v).replace(/^(\s*[=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
- const a=document.createElement('a');a.download='Mismatch_only_'+day+'.csv';a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
- }
+ wrap.innerHTML='<summary style="cursor:pointer;font-weight:700">FG vs Invoice Difference · Open report</summary><p>Private report · Use the Production Google account. If the report is blank, <a target="_blank" rel="noopener noreferrer">open in a new tab</a>. Delayed FG entries may cause temporary mismatches.</p><iframe title="FG dispatch and ERP invoice comparison" style="width:100%;height:540px;border:0;background:white"></iframe>'
+ const url='https://script.google.com/macros/s/AKfycbwUf46ru6T6bCuuw_LYaA774N1FtB9JZuXY_q65Be49lcsw8qJB4kTrqtkLzpwG9OQ8mg/exec?date='+encodeURIComponent(today)
+ wrap.querySelector('a').href=url
+ wrap.ontoggle=()=>{const f=wrap.querySelector('iframe');if(wrap.open&&!f.hasAttribute('src'))f.src=url}
 }
 
 // A4 landscape. Render using browser fonts so local scripts and symbols survive export.
