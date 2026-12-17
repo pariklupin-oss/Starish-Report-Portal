@@ -83,7 +83,7 @@ export function mount(host,owner,fetchRows,back,fetchDay){
  <label>Item <input type="search" id="item" placeholder="Code, size, name or FG row"></label>
  <button id="clear">Clear filters</button><button id="print">Print review</button><button id="approve">Confirm marked rows</button><button id="csv">Download approved CSV</button>
  <small>Y · full shipment &nbsp; P · partial &nbsp; H · hold. Enter a reason or next date for P/H. Confirm applies across filters. Saved on this browser only, by date. No FG or ERP update.</small>
- <details open style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
+ <details ${typeof fetchDay==="function"?"open":"hidden"} style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
 <label>Verified FG closing <input type="date" id="closing"></label><button id="invoices">Check invoices</button>
 <small>From the day after verified closing through dispatch date. Item totals across customers. Freight excluded. Verify cancellations and returns. No stock deduction.</small>
 <div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div id="tot"></div><div id="grid"><table><thead><tr><th>Ref</th><th>Customer</th><th>Item</th><th>FG</th><th>Y/P/H</th><th>Send qty</th><th>Reason / next date</th></tr></thead><tbody id="rows"></tbody></table></div>`
