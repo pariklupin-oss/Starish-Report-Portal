@@ -33,9 +33,25 @@ const sw=w=>String(w||'').replace(/^\d+\/\d+\//,'');
 function shTxt(j){const a=[];if(j.sh_to&&j.sh_to.length&&!j.main)a.push('Some plies ran on '+j.sh_to.map(sw).join(', ')+' reels');if(j.sh_from&&j.sh_from.length)a.push('+ shared plies of '+j.sh_from.map(sw).join(', '));return a.join('; ');}
 function shTag(j){return shTxt(j)?`<small class="pl-mg">${esc(shTxt(j))}</small>`:'';}
 function plyNote(p){if(p.sh_to)return 'Ran on '+sw(p.sh_to)+' reels; BOM '+fmt(p.sh_exp)+' kg counted there';if(p.sh_from&&p.sh_from.length)return '+ BOM of '+p.sh_from.map(x=>sw(x.wo)+' '+x.ply+' '+fmt(x.kg)+' kg').join(', ');return '';}
+/* Job merge (Mukesh 17-12): user picks the main job / keep separate / auto; saved in rc_ply_share via PIN-checked RPC */
+function mergeBox(wo){const jl=(S.data?.jobs||[]).find(x=>x.wo===wo)||{},cur=jl.man||'',m=S.mg||{};
+ const dd=x=>Math.abs((new Date(x.d)-new Date(jl.d))/864e5);
+ const opts=(S.data?.jobs||[]).filter(x=>x.wo!==wo&&x.status!=='NOT RUN'&&dd(x)<=1).sort((a,b)=>dd(a)-dd(b)||String(a.wo).localeCompare(b.wo));
+ const sel=m.wo===wo&&m.main!=null?m.main:cur;
+ const now=cur==='-'?'Kept separate (by you)':cur?'Merged into '+sw(cur)+' (by you)':jl.main?'Auto: merged into '+sw(jl.main):(jl.sh_to||[]).length?'Auto: some plies on '+jl.sh_to.map(sw).join(', '):'Auto: not merged';
+ return `<div class="pl-mbox"><b>Job merge</b> <small>Now: ${esc(now)}</small>
+ <div class="pl-mrow"><select id="plMMain"><option value=""${sel===''?' selected':''}>Auto (system decides)</option><option value="-"${sel==='-'?' selected':''}>Keep separate (no merge)</option>
+ ${opts.map(x=>`<option value="${esc(x.wo)}"${sel===x.wo?' selected':''}>Merge into ${esc(sw(x.wo))} · ${esc(String(x.customer||'').slice(0,28))} · ${esc(x.shift||'')} ${esc(dmy(x.d))}</option>`).join('')}</select>
+ <input id="plMName" placeholder="Approver name" value="${esc(m.name||'')}"><input id="plMPin" type="password" placeholder="PIN" autocomplete="off"><button class="pl-btn" data-plmsave="${esc(wo)}">Save</button></div>
+ ${m.msg&&m.wo===wo?`<small class="${m.ok?'pl-green':'pl-red'}">${esc(m.msg)}</small>`:''}</div>`;}
+async function saveMerge(wo){const r=S.root,main=r.querySelector('#plMMain').value,name=r.querySelector('#plMName').value.trim(),pin=r.querySelector('#plMPin').value;
+ S.mg={wo,main,name,msg:'Saving…',ok:true};draw();
+ try{const d=main?await rpc('pl_set_pair',{p_wo:wo,p_main:main,p_name:name,p_pin:pin}):await rpc('pl_clear_pair',{p_wo:wo,p_name:name,p_pin:pin});
+  S.mg={wo,name,msg:d&&d.msg||'',ok:!!(d&&d.ok)};if(d&&d.ok){const keep=S.open;await load();S.open='';await openJob(keep);}else draw();}
+ catch(e){S.mg={wo,main,name,msg:e.message,ok:false};draw();}}
 function detailHtml(wo){const d=S.det[wo];if(S.detBusy===wo)return '<div class="pl-det">Loading…</div>';if(!d)return '';if(d.err)return `<div class="pl-det pl-red">${esc(d.err)}</div>`;
  const j0=(d.jobs||[])[0]||{},pl=addKids(j0.plies_d||[],d.kids),rs=d.reels||[],jl=(S.data?.jobs||[]).find(x=>x.wo===wo)||{},j={...j0,merged:jl.merged,exp_kg:jl.merged?jl.exp_kg:j0.exp_kg};
- return `<div class="pl-det"><b>Ply wise</b> <small>(BOM = ERP BOM kg per box × ${fmt(j.prod)} boxes produced${d.kids&&d.kids.length?' + BOM of merged jobs '+esc((j.merged||[]).map(w=>w.replace(/^\d+\/\d+\//,'')).join(', '))+' (their BOM and reels) added to each ply':''}; reel size is for info only)</small>
+ return `<div class="pl-det">${mergeBox(wo)}<b>Ply wise</b> <small>(BOM = ERP BOM kg per box × ${fmt(j.prod)} boxes produced${d.kids&&d.kids.length?' + BOM of merged jobs '+esc((j.merged||[]).map(w=>w.replace(/^\d+\/\d+\//,'')).join(', '))+' (their BOM and reels) added to each ply':''}; reel size is for info only)</small>
  <div class="pl-wrap"><table class="pl-t"><thead><tr><th>Ply</th><th>BOM paper</th><th>Paper used</th><th class="n">Expected kg</th><th class="n">Actual kg</th><th class="n">Variance</th><th class="n">GSM effect</th><th class="n">Rejection</th><th class="n">Process waste</th><th>Mill</th></tr></thead><tbody>
  ${mgExp(j,pl)>5?`<tr class="r-att"><td><b>Merged jobs</b></td><td colspan="2">BOM paper of ${esc(j.merged.join(', '))} (their reels are booked on this job)</td><td class="n"><b>${fmt(mgExp(j,pl))}</b></td><td class="n">—</td><td class="n pl-green">−${fmt(mgExp(j,pl))}</td><td colspan="4"></td></tr>`:''}
  ${pl.map(p=>`<tr><td>${esc(p.ply_name||('Ply '+p.ply))}</td><td>${p.bgsm?`${fmt(p.bgsm)} / ${esc(p.bbf)} / ${esc(p.bshade)}<small>deckle ${esc(p.bdeckle)}</small>`:'—'}</td><td>${esc(p.specs||'—')}<small>${p.gsm_tag?esc(GT[p.gsm_tag]||p.gsm_tag):''}${num(p.full0)?` · ${fmt(p.full0)} reel(s) booked full (balance 0)`:''}${plyNote(p)?' · '+esc(plyNote(p)):''}</small></td>
@@ -300,7 +316,8 @@ function draw(){const r=S.root;if(!r||!r.isConnected)return;r.innerHTML=html();c
  r.querySelectorAll('[data-plt]').forEach(b=>b.onclick=()=>{S.tab=b.dataset.plt;draw();});
  r.querySelectorAll('[data-plst]').forEach(b=>b.onclick=()=>{S.st=b.dataset.plst;S.tab='jobs';draw();});
  r.querySelectorAll('[data-plsh]').forEach(b=>b.onclick=()=>{S.sh=S.sh===b.dataset.plsh?'all':b.dataset.plsh;if(S.tab!=='own')S.tab='jobs';draw();});
- r.querySelectorAll('[data-plwo]').forEach(b=>b.onclick=()=>openJob(b.dataset.plwo));}
+ r.querySelectorAll('[data-plwo]').forEach(b=>b.onclick=()=>openJob(b.dataset.plwo));
+ r.querySelectorAll('[data-plmsave]').forEach(b=>b.onclick=()=>saveMerge(b.dataset.plmsave));}
 
 export function mountPaperPL(el,o){if(!el)return;S.root=el;el.classList.add('pl-root');o=o||{};
  if(!document.getElementById('plCss')){const s=document.createElement('style');s.id='plCss';s.textContent=CSS;document.head.appendChild(s);}
@@ -310,7 +327,7 @@ export function mountPaperPL(el,o){if(!el)return;S.root=el;el.classList.add('pl-
  if(o.shift){const sh=['Day','Night'].includes(o.shift)?o.shift:'all';if(sh!==S.sh)S.sh=sh;}
  draw();if(!S.data||chg)load();}
 
-const CSS=`.pl-root{max-width:1500px}.pl-sum{background:#fff;border-radius:12px;padding:14px 16px;margin-top:8px}.pl-verd{border:3px solid;border-radius:12px;padding:12px 16px;display:flex;flex-direction:column;gap:2px}.pl-verd b{font-size:22px}.pl-verd span{font-size:16px;color:#263238}.pl-lines{font-size:15px;line-height:1.6;color:#111}.pl-sgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px}.pl-sum h4{margin:10px 0 6px;font-size:15px}.pl-trend td{padding:2px 6px}.pl-trend .tb{width:60%}.sb{display:inline-block;height:10px;border-radius:3px}.b-g{background:#2e7d32}.b-w{background:#ef6c00}.b-h{background:#c62828}.pl-mg{color:#6a1b9a!important;font-weight:600}.pl-merge{background:#f3e5f5;color:#6a1b9a}.pl-sec{margin:18px 0 8px;font-size:18px;padding:8px 12px;border-radius:8px}.pl-sec.bad{background:#fdecea;color:#b71c1c}.pl-sec.ok{background:#e8f5e9;color:#1b5e20}.pl-cust{margin:10px 0 16px}.pl-cust h3{margin:6px 0;font-size:16px}.pl-cust h3 small{font-weight:400;color:#607d8b;font-size:12px;margin-left:6px}.pl-item{margin:6px 0 10px 10px}.pl-inote{font-size:12px;color:#37474f;margin:2px 0 4px}.r-bad td{background:#fff1f0}.r-att td{background:#fffaf0}
+const CSS=`.pl-root{max-width:1500px}.pl-mbox{border:2px solid #1f4e78;border-radius:10px;padding:8px 10px;margin:4px 0 10px;background:#fff}.pl-mrow{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.pl-mrow select{min-width:280px;max-width:100%}.pl-mrow select,.pl-mrow input{padding:6px;border:1px solid #888;border-radius:6px}.pl-mrow input{width:140px}.pl-sum{background:#fff;border-radius:12px;padding:14px 16px;margin-top:8px}.pl-verd{border:3px solid;border-radius:12px;padding:12px 16px;display:flex;flex-direction:column;gap:2px}.pl-verd b{font-size:22px}.pl-verd span{font-size:16px;color:#263238}.pl-lines{font-size:15px;line-height:1.6;color:#111}.pl-sgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px}.pl-sum h4{margin:10px 0 6px;font-size:15px}.pl-trend td{padding:2px 6px}.pl-trend .tb{width:60%}.sb{display:inline-block;height:10px;border-radius:3px}.b-g{background:#2e7d32}.b-w{background:#ef6c00}.b-h{background:#c62828}.pl-mg{color:#6a1b9a!important;font-weight:600}.pl-merge{background:#f3e5f5;color:#6a1b9a}.pl-sec{margin:18px 0 8px;font-size:18px;padding:8px 12px;border-radius:8px}.pl-sec.bad{background:#fdecea;color:#b71c1c}.pl-sec.ok{background:#e8f5e9;color:#1b5e20}.pl-cust{margin:10px 0 16px}.pl-cust h3{margin:6px 0;font-size:16px}.pl-cust h3 small{font-weight:400;color:#607d8b;font-size:12px;margin-left:6px}.pl-item{margin:6px 0 10px 10px}.pl-inote{font-size:12px;color:#37474f;margin:2px 0 4px}.r-bad td{background:#fff1f0}.r-att td{background:#fffaf0}
 .pl-top{display:flex;align-items:center;gap:12px;margin-bottom:12px}.pl-top h2{margin:0;font-size:20px}
 .pl-root .pl-btn,.pl-root .pl-tabs button,.pl-root .pl-chips button{border:1px solid #d5dde5;background:#fff;color:#1f2d3a;border-radius:10px;padding:8px 12px;font-weight:600;cursor:pointer}
 .pl-root .pl-tabs button.on{background:#1f4e78;color:#fff;border-color:#1f4e78}.pl-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
