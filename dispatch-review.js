@@ -1,3 +1,19 @@
+export function invoiceLines(records,from,to){
+ if(!Array.isArray(records))throw Error('Invoice feed unavailable')
+ const lines=[],seen=new Set()
+ for(const x of records){
+ const date=String(x.date||'').slice(0,10),code=String(x.item||'').trim().toUpperCase(),qty=Number(x.qty)
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('Check invoice dates')
+ if(date<from||date>to)continue
+ if(x.cancelled===true||x.canceled===true||/cancel|void|draft/i.test(x.status||''))continue
+ if(['PI09999','SA05007'].includes(code)||/freight|unloading/i.test(x.name||''))continue
+ const id=x.line_id?JSON.stringify([date,x.inv,x.line_id]):null
+ if(id&&seen.has(id))continue
+ if(id)seen.add(id)
+ lines.push({date,code,qty,inv:String(x.inv||x.invoice_no||''),customer:String(x.customer||''),ok:/^SA\d+$/.test(code)&&qty>0&&Number.isFinite(qty)})
+ }
+ return lines
+}
 export async function batches(fetchRows,day,progress,current){
  const end=Date.parse(day+'T00:00:00Z')
  const date=n=>new Date(end-86400000*n).toISOString().slice(0,10)
@@ -48,7 +64,7 @@ export function parseReview(text){
 }
 export function valid(q,d){return !!d&&((d.s==='Y'&&d.n===q)||(d.s==='P'&&d.n>0&&Number.isInteger(d.n)&&d.n<q&&!!d.r.trim())||(d.s==='H'&&d.n===0&&!!d.r.trim()))}
 export function match(x,c,i){return x[0].toLowerCase().includes(c)&&((x[2]+' '+x[1]).toLowerCase().includes(i)||String(x[5])===i)}
-export function mount(host,owner,fetchRows,back){
+export function mount(host,owner,fetchRows,back,fetchDay){
  const root=host.attachShadow({mode:'open'}),$=id=>root.getElementById(id)
  const today=new Date(Date.now()+19800000).toISOString().slice(0,10)
  root.innerHTML=`<style>
@@ -67,10 +83,55 @@ export function mount(host,owner,fetchRows,back){
  <label>Item <input type="search" id="item" placeholder="Code, size, name or FG row"></label>
  <button id="clear">Clear filters</button><button id="print">Print review</button><button id="approve">Confirm marked rows</button><button id="csv">Download approved CSV</button>
  <small>Y · full shipment &nbsp; P · partial &nbsp; H · hold. Enter a reason or next date for P/H. Confirm applies across filters. Saved on this browser only, by date. No FG or ERP update.</small>
- <div id="tot"></div><div id="grid"><table><thead><tr><th>Ref</th><th>Customer</th><th>Item</th><th>FG</th><th>Y/P/H</th><th>Send qty</th><th>Reason / next date</th></tr></thead><tbody id="rows"></tbody></table></div>`
+ <details open style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
+<label>Verified FG closing <input type="date" id="closing"></label><button id="invoices">Check invoices</button>
+<small>From the day after verified closing through dispatch date. Item totals across customers. Freight excluded. Verify cancellations and returns. No stock deduction.</small>
+<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div id="tot"></div><div id="grid"><table><thead><tr><th>Ref</th><th>Customer</th><th>Item</th><th>FG</th><th>Y/P/H</th><th>Send qty</th><th>Reason / next date</th></tr></thead><tbody id="rows"></tbody></table></div>`
  let plan,version=0,key,shown=[],day
  $('back').onclick=back
  function save(){try{localStorage.setItem(key,JSON.stringify(plan))}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
+ let invoiceVersion=0,lines=[]
+ function displayInvoices(){
+ const body=$('ilines');body.replaceChildren()
+ const query=$('item').value.trim().toLowerCase(),customer=$('customer').value.trim().toLowerCase()
+ let total=0,todayQty=0,review=0
+ for(const x of lines){
+ const matched=plan.rows.filter(y=>y[2].trim().toUpperCase()===x.code)
+ if(query&&!x.code.toLowerCase().includes(query)&&!matched.some(y=>match(y,'',query)))continue
+ if(customer&&!(x.customer||matched.map(y=>y[0]).join(' ')).toLowerCase().includes(customer))continue
+ const tr=body.insertRow()
+ if(x.ok){total+=x.qty;if(x.date===day)todayQty+=x.qty}else review++
+ const check=!x.ok?'Verify code / qty':!matched.length?'Outside FG list':matched.length>1?'Multiple FG rows':'Check lot'
+ for(const v of [x.date,x.code,x.inv||'—',x.customer||'—',String(x.qty),check])tr.insertCell().textContent=v
+ }
+ $('istatus').textContent='Filtered invoice qty '+total.toLocaleString('en-IN')+' · On dispatch date '+todayQty.toLocaleString('en-IN')+' · Excluded for review '+review+' · '+body.rows.length+' lines'
+ }
+ function resetInvoices(){
+ invoiceVersion++;lines=[];$('ilines').replaceChildren();$('istatus').textContent='';$('invoices').disabled=false
+ }
+ async function checkInvoices(){
+ resetInvoices()
+ const start=$('closing').value,stop=day<today?day:today
+ if(!start||start>=stop){$('istatus').textContent='Choose a verified closing before '+stop;return}
+ const count=(Date.parse(stop)-Date.parse(start))/86400000
+ if(count>31){$('istatus').textContent='Select a period of up to 31 days.';return}
+ const id=invoiceVersion,all=[]
+ $('invoices').disabled=true
+ try{
+ for(let i=1;i<=count;i++){
+ const date=new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)
+ $('istatus').textContent='Reading ERP invoices · '+date
+ const res=await fetchDay(date)
+ if(id!==invoiceVersion||!host.isConnected)return
+ all.push(...invoiceLines(res.inv,date,date))
+ }
+ lines=all;displayInvoices()
+ if(!lines.length)$('istatus').textContent='No invoice rows returned. Verify ERP sync before assuming zero.'
+ }catch(e){if(id===invoiceVersion)$('istatus').textContent='Invoice check incomplete · '+e.message}
+ finally{if(id===invoiceVersion)$('invoices').disabled=false}
+ }
+ $('invoices').onclick=checkInvoices
+ $('closing').onchange=()=>{resetInvoices();localStorage.setItem('starish.cutoff:'+owner+day,$('closing').value)}
  function totals(){
  const checked=plan.rows.filter(x=>valid(x[3],plan.mark[x[5]]))
  $('tot').textContent=shown.length+' shown · '+checked.length+' / '+plan.rows.length+' reviewed · Send qty '+checked.reduce((s,x)=>s+plan.mark[x[5]].n,0)+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
@@ -78,7 +139,7 @@ export function mount(host,owner,fetchRows,back){
  }
  function filter(){
  const c=$('customer').value.trim().toLowerCase(),i=$('item').value.trim().toLowerCase()
- shown=[];plan.rows.forEach((x,j)=>{const ok=match(x,c,i);$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals()
+ shown=[];plan.rows.forEach((x,j)=>{const ok=match(x,c,i);$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals();if(lines.length)displayInvoices()
  }
  function ref(x){return Number.isInteger(x[5])?x[5]:plan.rows.indexOf(x)+1}
  function draw(){
@@ -117,6 +178,8 @@ export function mount(host,owner,fetchRows,back){
  }
  function openDay(){
  version++;$('load').disabled=false;day=$('day').value||today;$('day').value=day
+ resetInvoices()
+ $('closing').value=localStorage.getItem('starish.cutoff:'+owner+day)||(day==='2026-12-17'?'2026-12-15':'')
  key='starish.dispatch.v1:'+owner+':'+day
  const old=localStorage.getItem(key)
  plan=old?JSON.parse(old):{rows:[],mark:{},source:'No saved review. Load FG or import your HTML review.'};draw()
