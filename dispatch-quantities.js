@@ -106,7 +106,7 @@ export function match(x,c,i){
  return (customer.includes(search)||customer===search.replace(/packages$/,''))&&
   (norm(x[2]+' '+x[1]+' '+planLabel(x)).includes(q)||(x[6]||[]).some(p=>norm(p.wo).includes(q)||p.jc===q)||String(x[5])===i)
 }
-export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
+export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJobs){
  const root=host.attachShadow({mode:'open'}),$=id=>root.getElementById(id)
  const today=new Date(Date.now()+19800000).toISOString().slice(0,10)
  root.innerHTML=`<style>
@@ -121,7 +121,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  <label>Dispatch date <input type="date" id="day" value="${today}"></label>
  <button id="load">Refresh Plan + FG</button> <button id="verify">FG verification</button> <span id="vehicles"><button id="suggest">Suggest vehicles</button> <a href="./vehicle.html" target="_blank" rel="noopener">Vehicle Planner ↗</a></span> <details><summary>More filters & import</summary><label>Import review <input type="file" id="file" accept=".html"></label>
 
- <label>Show <select id="scope"><option value="">All plans + FG</option><option value="app">Production App only</option><option value="plan">Production plans</option><option value="stock">Positive FG</option><option value="old">FG without plan</option><option value="check">Plan awaiting FG</option></select></label>
+ <label>Show <select id="scope"><option value="">All plans + FG</option><option value="mine">My plan</option><option value="app">Production App only</option><option value="plan">Production plans</option><option value="stock">Positive FG</option><option value="old">FG without plan</option><option value="check">Plan awaiting FG</option></select></label>
  <label>Plan date <select id="planDate"><option value="">All dates</option></select></label>
  </details>
  <label>Customer <input type="search" id="customer" list="names" placeholder="Customer name"></label><datalist id="names"></datalist>
@@ -131,10 +131,18 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  <details ${typeof fetchDay==="function"?"open":"hidden"} style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
 <label>Verified FG closing <input type="date" id="closing"></label><button id="invoices">Check invoices</button>
 <small>From the day after verified closing through dispatch date. Item totals across customers. Freight excluded. Verify cancellations and returns. No stock deduction.</small>
-<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th>Dispatch Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th class="fgcheck">Remarks</th></tr></thead><tbody id="rows"></tbody></table></div>`
+<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button id="editPlan">Edit Plan</button><button id="addPlan">+ Add Job</button><label>Saved dates <select id="past"></select></label><button id="comparePlan">Plan vs Actual</button><button id="resetPlan" style="background:#943d2e">Delete &amp; New Plan</button><button id="undoPlan">Restore deleted plan</button></div><div id="comparison" style="overflow:auto;max-height:420px"></div><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th>Dispatch Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th class="fgcheck">Remarks</th><th id="actionHeader">Edit</th></tr></thead><tbody id="rows"></tbody></table></div>`
  let plan,version=0,key,shown=[],day,verify=false
  $('back').onclick=back
- function save(){try{localStorage.setItem(key,JSON.stringify({...plan,rows:plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]||plan.source.startsWith('Imported')).map(x=>plan.source.startsWith('Imported')?x:[...x.slice(0,3),0,0,x[5],[],false])}))}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
+ let comparisonId=0
+ function clearComparison(){comparisonId++;$('comparison').replaceChildren()}
+ function datesMenu(){
+ const prefix='starish.dispatch.qty2:'+owner+':'
+ const days=Object.keys(localStorage).filter(k=>k.startsWith(prefix)&&/^\d{4}-\d\d-\d\d$/.test(k.slice(prefix.length))).filter(k=>{try{const p=JSON.parse(localStorage.getItem(k));return Object.values(p.mark||{}).some(m=>m.n>0)||Object.values(p.printFlags||{}).some(Boolean)}catch{return false}}).map(k=>k.slice(prefix.length)).sort().reverse()
+ $('past').replaceChildren(new Option('Select date',''),...days.map(d=>new Option(d,d)))
+ $('undoPlan').hidden=!localStorage.getItem('backup:'+key)
+ }
+ function save(keep=false){if(!keep)clearComparison();try{localStorage.setItem(key,JSON.stringify({...plan,rows:plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]||plan.source.startsWith('Imported')).map(x=>plan.source.startsWith('Imported')?x:[...x.slice(0,3),0,0,x[5],[],false])}));datesMenu();return true}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
  let invoiceVersion=0,lines=[]
  function displayInvoices(){
  const body=$('ilines');body.replaceChildren()
@@ -229,7 +237,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  function filter(){
  const c=$('customer').value.trim().toLowerCase(),i=$('item').value.trim().toLowerCase()
  shown=[];plan.rows.forEach((x,j)=>{const scope=$('scope').value,date=$('planDate').value,has=!!x[6]?.length
- const ok=(!verify||plan.mark[x[5]]?.n>0)&&match(x,c,i)&&(!date||x[6]?.some(p=>p.date===date))&&(!scope||(scope==='app'&&x[6]?.some(p=>p.origin?.startsWith('App')&&(!date||p.date===date)))||(scope==='plan'&&has)||(scope==='old'&&!has&&x[3]>0)||(scope==='stock'&&x[3]>0)||(scope==='check'&&has&&!x[3]));$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals();if(lines.length)displayInvoices()
+ const ok=(!verify||plan.mark[x[5]]?.n>0)&&match(x,c,i)&&(!date||x[6]?.some(p=>p.date===date))&&(!scope||(scope==='mine'&&(plan.mark[x[5]]?.n>0||plan.printFlags?.[x[5]]))||(scope==='app'&&x[6]?.some(p=>p.origin?.startsWith('App')&&(!date||p.date===date)))||(scope==='plan'&&has)||(scope==='old'&&!has&&x[3]>0)||(scope==='stock'&&x[3]>0)||(scope==='check'&&has&&!x[3]));$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals();if(lines.length)displayInvoices()
  }
  function cards(x){
  const list=[...(x[6]||[])].filter(p=>p.jc&&p.jc!=='0'&&p.jc!=='-'&&(!p.date||p.date<=day)).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')))
@@ -248,13 +256,16 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  return sel
  }
  function draw(){
+ datesMenu();$('actionHeader').hidden=verify
+ $('resetPlan').hidden=verify;$('undoPlan').hidden=verify||$('undoPlan').hidden
+ const previousScope=$('scope').value
  $('verify').textContent=verify?'Back to planning':'FG verification'
  $('guide').textContent=verify?'Enter stock available for this plan. Zero means none available. Blank means not checked.':'Enter Plan Qty to select an item, even if FG is zero. Tick a blank row for handwritten planning.'
  root.querySelectorAll('.fgcheck').forEach(el=>el.hidden=!verify)
  $('source').textContent=plan.source
  const dates=[...new Set(plan.rows.flatMap(x=>(x[6]||[]).map(p=>p.date).filter(Boolean)))].sort().reverse()
  $('planDate').replaceChildren(new Option('All dates',''),...dates.map(v=>new Option(v,v)))
- $('scope').value=''
+ $('scope').value=previousScope
  $('names').replaceChildren(...[...new Set(plan.rows.map(x=>x[0]))].map(v=>new Option(v,v)))
  $('rows').replaceChildren()
  for(const x of plan.rows){
@@ -277,7 +288,17 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  function update(){gap.textContent=v.value===''?'Pending':String(Number(n.value)-Number(v.value))}
  update()
  for(const value of [tick,cardCell(x),c,item,n,...(verify?[v,gap,physical,r]:[])])tr.insertCell().append(value)
- function remember(){plan.printFlags??={};plan.printFlags[id]=tick.checked}
+ const remove=document.createElement('button')
+ if(!verify){
+ remove.textContent='Remove';tr.insertCell().append(remove)
+ remove.hidden=!(d.n>0||tick.checked)
+ remove.onclick=()=>{
+ if(!confirm('Remove '+name+' for '+c+' from '+day+'?'))return
+ delete plan.mark[id];if(plan.printFlags)delete plan.printFlags[id];if(plan.card)delete plan.card[id]
+ plan.approved='';save();draw()
+ }
+ }
+ function remember(){remove.hidden=!(n.value||tick.checked);plan.printFlags??={};plan.printFlags[id]=tick.checked}
  tick.onchange=()=>{remember();save();totals()}
  function edit(e){
  if(e.target===n){physical.value='Not checked';v.value='';tick.checked=n.value!=='';remember()}
@@ -317,7 +338,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  const retained=plan.rows.filter(x=>!ids.has(x[5])&&(plan.mark[x[5]]||plan.printFlags?.[x[5]]))
  plan.rows=rows.concat(retained.map(x=>[...x.slice(0,3),0,0,x[5],[],false]))
  plan.source=source+(retained.length?' '+retained.length+' saved rows missing from refresh. Verify separately.':'')
- save();draw();return
+ save(true);draw();return
  }
  if((Object.keys(plan.mark).length||printRows().length)&&!confirm('Replace this date’s review and clear its decisions and print selections? Download any approved CSV first.'))return
  plan={rows,source,mark:{},qty2:true};save();draw()
@@ -346,13 +367,76 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  finally{if(id===version)$('load').disabled=false}
  }
  function openDay(){
- verify=false; version++;$('load').disabled=false;day=$('day').value||today;$('day').value=day
+ clearComparison();$('scope').value=$('customer').value=$('item').value='';verify=false; version++;$('load').disabled=false;day=$('day').value||today;$('day').value=day
  resetInvoices()
  $('closing').value=localStorage.getItem('starish.cutoff:'+owner+day)||(day==='2026-12-17'?'2026-12-15':'')
  key='starish.dispatch.qty2:'+owner+':'+day
  const old=localStorage.getItem(key)
  plan=old?JSON.parse(old):{rows:[],mark:{},source:'No saved review. Load FG or import your HTML review.'};draw()
  if(!plan.source.startsWith('Imported'))refresh()
+ }
+ function compareJobs(jobs,date){
+ const norm=v=>String(v||'').trim().replace(/\s+/g,' ').toUpperCase()
+ const groups=new Map()
+ for(const j of jobs){
+ const code=norm(j.item)
+ if(!code||!norm(j.customer))continue
+ const k=JSON.stringify([norm(j.customer),code])
+ for(const [dt,num,q] of j.disp||[]){
+ if(String(dt).slice(0,10)!==date)continue
+ if(!groups.has(k))groups.set(k,new Map())
+ const invoices=groups.get(k),id=norm(num),qty=Number(q)
+ if(!id||!(qty>0)||invoices.has(id)&&invoices.get(id)!==qty)invoices.set(id,null)
+ else invoices.set(id,qty)
+ }
+ }
+ return plan.rows.filter(x=>plan.mark[x[5]]?.n>0).map(x=>{
+ const n=plan.mark[x[5]].n,inv=groups.get(JSON.stringify([norm(x[0]),norm(x[2])]))
+ const actual=inv&&![...inv.values()].includes(null)?[...inv.values()].reduce((a,b)=>a+b,0):null
+ return [x[0],x[2]+' · '+x[1],n,actual??'Check',actual==null?'—':n-actual,actual==null?'Verify invoice':actual===n?'Matched':actual<n?'Short':'Extra',inv?[...inv.keys()].join(', '):'No match']
+ })
+ }
+ $('comparePlan').onclick=async()=>{
+ const box=$('comparison'),id=++comparisonId
+ if(!Object.values(plan.mark).some(m=>m.n>0)){box.textContent='No saved quantities for '+day+' in this browser.';return}
+ box.textContent='Reading Job Status dispatch records…'
+ try{
+ const data=await readJobs()
+ if(id!==comparisonId)return
+ if(!Array.isArray(data?.jobs))throw Error('Job Status unavailable')
+ const rows=compareJobs(data.jobs,day)
+ const table=document.createElement('table'),head=table.createTHead().insertRow()
+ for(const h of ['Customer','Item','Plan','Actual','Plan − Actual','Status','Invoice']){const th=document.createElement('th');th.textContent=h;head.append(th)}
+ const body=table.createTBody()
+ for(const row of rows){const tr=body.insertRow();for(const v of row)tr.insertCell().textContent=v}
+ box.replaceChildren(day+' · '+(plan.approved?'FG confirmed':'Draft')+' · Plan '+rows.reduce((a,r)=>a+r[2],0)+' · Matched invoice qty '+rows.reduce((a,r)=>a+(Number(r[3])||0),0)+' · Check '+rows.filter(r=>r[3]==='Check').length+' items. Job Status only (45-day request). Same customer, code and date. Repeated invoice numbers counted once per item. Check missing or split invoices in ERP.',table)
+ }catch(e){if(id===comparisonId)box.textContent='Cannot check invoices · '+e.message}
+ }
+ function switchPlan(mine){
+ verify=false;$('customer').value=$('item').value='';$('scope').value=mine?'mine':'';draw()
+ }
+ $('editPlan').onclick=()=>switchPlan(true)
+ $('addPlan').onclick=()=>{switchPlan(false);$('customer').focus()}
+ $('past').onchange=()=>{if($('past').value){$('day').value=$('past').value;openDay();switchPlan(true)}}
+ $('resetPlan').onclick=()=>{
+ const count=plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]).length
+ if(!count)return alert('No plan to delete on '+day)
+ if(!confirm('Delete all '+count+' rows for '+day+' including hidden selections and FG verification? This replaces the previous undo copy for this date. Other dates and ERP will stay unchanged.'))return
+ const old=localStorage.getItem(key)
+ if(!old||JSON.stringify(JSON.parse(old).mark)!==JSON.stringify(plan.mark))return alert('Saved plan differs. Reopen the date before deleting.')
+ try{localStorage.setItem('backup:'+key,old)}catch{return alert('Backup failed. Plan retained.')}
+ const prior=plan
+ plan={rows:plan.rows,source:plan.source,mark:{},qty2:true}
+ if(!save()){plan=prior;return}
+ switchPlan(false)
+ }
+ $('undoPlan').onclick=()=>{
+ const old=localStorage.getItem('backup:'+key)
+ if(!old||!confirm('Restore deleted plan for '+day+'? This replaces the current plan for this date.'))return
+ const restored=JSON.parse(old),ids=new Set(plan.rows.map(x=>x[5]))
+ const before=plan;plan={...restored,rows:plan.rows.concat(restored.rows.filter(x=>!ids.has(x[5])))}
+ if(!save()){plan=before;return}
+ localStorage.removeItem('backup:'+key);switchPlan(true)
  }
  $('scope').onchange=$('planDate').onchange=filter
  $('day').onchange=openDay;$('load').onclick=refresh
