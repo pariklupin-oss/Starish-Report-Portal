@@ -111,7 +111,8 @@ function plan(list){
  groups.get(v).push({it:x.it,qty})
  }
  }
- const trucks=[...groups.keys()].sort((a,b)=>a-b).flatMap(v=>estimateVehicle(groups.get(v)).trucks.map(r=>({...r,group:'V'+v})))
+ const trucks=[...groups.keys()].sort((a,b)=>a-b).flatMap(v=>{const r=estimateVehicle(groups.get(v)).trucks;return r.length===1?[{...r[0],group:'V'+v}]:[]})
+ if(trucks.length!==groups.size)return {all:[],trucks:[],split:true}
  return {all:trucks,trucks,split:trucks.length>1}
 }
 function estimateVehicle(list){const vs=S.veh.slice().sort((a,b)=>cap(a)-cap(b));const all=vs.map(v=>layout(list,v));
@@ -340,6 +341,7 @@ window.suggestDispatch=async (groups,names,payload,routing)=>{
  if(missing.length){result.push(customer+' — Check item / dimensions · '+missing.join(', '));continue}
  const {trucks}=plan(list);
  const complete=list.every(x=>trucks.flatMap(t=>t.rows).reduce((n,r)=>n+(r.x.it===x.it?r.x.qty:0),0)===x.qty);
+ if(routing&&trucks.length>1){result.push(customer+' — Split required · Manager to reassign');continue}
  const ok=complete&&trucks.every(t=>!t.bad.length&&t.pct<=97&&t.wpct!=null&&t.wpct<=100);
  if(ok&&payload?.[route.customer]){
  const dest=payload[route.customer]
