@@ -131,7 +131,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  <details ${typeof fetchDay==="function"?"open":"hidden"} style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
 <label>Verified FG closing <input type="date" id="closing"></label><button id="invoices">Check invoices</button>
 <small>From the day after verified closing through dispatch date. Item totals across customers. Freight excluded. Verify cancellations and returns. No stock deduction.</small>
-<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button id="loadSQL">Open SQL plan</button><button id="saveSQL">Save to SQL</button><button id="editPlan">Edit Plan</button><button id="addPlan">+ Add Job</button><label>Select date <input type="date" id="calendar" value="${today}"></label><label>Saved plans <select id="past"></select></label><button id="comparePlan">Plan vs Actual</button><button id="resetPlan" style="background:#943d2e">Clear local draft</button><button id="undoPlan">Restore deleted plan</button></div><p id="sqlMessage" role="status"></p><div id="comparison" style="overflow:auto;max-height:420px"></div><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th>Dispatch Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th class="fgcheck">Remarks</th><th id="allocationHeader">Vehicle / Split Qty</th><th id="actionHeader">Edit</th></tr></thead><tbody id="rows"></tbody></table></div>`
+<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button id="copyNext">Copy to next day</button><button id="loadSQL">Open SQL plan</button><button id="saveSQL">Save to SQL</button><button id="editPlan">Edit Plan</button><button id="addPlan">+ Add Job</button><label>Select date <input type="date" id="calendar" value="${today}"></label><label>Saved plans <select id="past"></select></label><button id="comparePlan">Plan vs Actual</button><button id="resetPlan" style="background:#943d2e">Clear local draft</button><button id="undoPlan">Restore deleted plan</button></div><p id="sqlMessage" role="status"></p><div id="comparison" style="overflow:auto;max-height:420px"></div><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th>Dispatch Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th class="fgcheck">Remarks</th><th id="allocationHeader">Vehicle / Split Qty</th><th id="actionHeader">Edit</th></tr></thead><tbody id="rows"></tbody></table></div>`
  let sqlBase=null,editNo=0,plan,version=0,key,shown=[],day,verify=false
  $('back').onclick=back
  $('back').hidden=!back
@@ -464,6 +464,47 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  replace(rows,status+(!d.days?'FG unavailable · verify before dispatch. ':d.days<30?'Partial FG results. ':'')+(day>today?'Advance plan for '+day+' · Production plans through '+day+' · FG checked through '+asOf:'Production window · 30 days ending '+day)+' + old FG. Includes zero-FG plans. Plan qty is not added to stock. Latest FG entry '+(d.fg_last||'unknown')+'. Checked '+new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST.')
  }catch(e){if(id===version)$('source').textContent='Refresh failed. '+e.message+' · '+plan.source}
  finally{if(id===version)$('load').disabled=false}
+ }
+ function buildCopy(){
+ const rows=[],mark={},printFlags={},card={}
+ for(const x of plan.rows){
+ const id=x[5],d=plan.mark[id]
+ if(!d?.n)continue
+ if(!Number.isSafeInteger(d.n)||d.n<1||mark[id])throw Error('Check quantities and duplicate items.')
+ rows.push([...x.slice(0,3),0,0,id,[],false])
+ mark[id]={n:d.n,parts:d.parts||null,v:null,r:'',physical:'Not checked'}
+ printFlags[id]=plan.printFlags?.[id]??true
+ const jc=jobCards(x).replace(/ \(latest\)$/,'')
+ if(jc&&jc!=='—')card[id]=jc
+ }
+ if(!rows.length)throw Error('No planned quantities on '+day)
+ return {rows,mark,printFlags,card,qty2:true,approved:'',source:'Copied from '+day+' · Refresh Plan + FG for current stock.'}
+ }
+ $('copyNext').onclick=async()=>{
+ const msg=$('sqlMessage'),rev=editNo,sourceDay=day,btn=$('copyNext')
+ btn.disabled=true
+ try{
+ if(root.querySelector('#grid input:invalid'))throw Error('Check quantities first.')
+ const target=new Date(Date.parse(day)+86400000).toISOString().slice(0,10)
+ const draft=buildCopy(),qty=Object.values(draft.mark).reduce((n,d)=>n+d.n,0)
+ const {plannerOwner}=await import('./dispatch-menu.js?v=1')
+ const dest=plannerOwner()
+ if(!dest||!sql)throw Error('Open Dispatch Planning with an authorized portal login.')
+ const k='starish.dispatch.qty2:'+dest+':'+target
+ msg.textContent='Checking '+target+'…'
+ const remote=await sql('dsp_dayplan_get',{p_date:target})
+ if(!host.isConnected||rev!==editNo||day!==sourceDay||dest!==plannerOwner())return
+ if(remote&&Object.keys(remote).length)throw Error('A shared plan already exists for '+target+'. No changes made.')
+ const old=JSON.parse(localStorage.getItem(k)||'null')
+ if(old&&(Object.keys(old.mark||{}).length||Object.values(old.printFlags||{}).some(Boolean)||old.approved||old.rows?.length))throw Error('A local plan already exists for '+target+'. No changes made.')
+ if(!confirm('Copy '+draft.rows.length+' items · Qty '+qty+' from '+day+' to Dispatch Planning on '+target+'? Original retained. FG verification starts blank.')){msg.textContent='Copy cancelled.';return}
+ const encoded=JSON.stringify(draft)
+ localStorage.setItem(k,encoded)
+ if(localStorage.getItem(k)!==encoded)throw Error('Could not verify copied plan.')
+ if(owner===dest)datesMenu()
+ msg.textContent='Copied to Dispatch Planning · '+target+' · '+draft.rows.length+' items · Qty '+qty+' · Local draft. Original retained.'
+ }catch(e){msg.textContent=e.message}
+ finally{btn.disabled=false}
  }
  function openDay(){
  $('sqlMessage').textContent='';sqlBase=null;editNo++
