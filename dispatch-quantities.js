@@ -184,13 +184,15 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  let request=0
  $('suggest').onclick=()=>suggestLoads(false)
  async function suggestLoads(exporting){
- const groups=new Map()
+ const groups=new Map(),names=new Map()
  for(const x of printRows()){
  const qty=plan.mark[x[5]]?.n
  if(exporting&&!qty)continue
  if(!qty||root.querySelector('#grid input:invalid'))return alert('Enter a valid plan qty for every selected item.')
  const code=String(x[2]||'').trim().toUpperCase()
  if(!groups.has(x[0]))groups.set(x[0],new Map())
+ if(!names.has(x[0]))names.set(x[0],new Map())
+ names.get(x[0]).set(code,x[1])
  const items=groups.get(x[0]);items.set(code,(items.get(code)||0)+qty)
  }
  if(!groups.size&&exporting)return new Map()
@@ -199,8 +201,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  frame.hidden=true;result.textContent='Checking selected loads by customer…'
  try{
  const ready=new Promise((resolve,reject)=>{frame.onload=resolve;frame.onerror=reject})
- frame.src='./vehicle.html?suggestOnly=1';root.append(frame)
- const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups)),new Promise((_,reject)=>setTimeout(reject,90000))])
+ frame.src='./vehicle.html?suggestOnly=1&v=4';root.append(frame)
+ const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups,names)),new Promise((_,reject)=>setTimeout(reject,90000))])
  if(id===request)result.textContent=['Estimated per customer · Verify dimensions and rated payload before loading.',...rows].join('\n')
  return new Map([...groups.keys()].map((c,i)=>[c,rows[i].slice(String(c).length+3)]))
  }catch{if(id===request)result.textContent='Suggestions unavailable. Open Vehicle Planner or retry.';return new Map()}
@@ -213,7 +215,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  const checked=marks.filter(d=>d.v!=null)
  $('tot').textContent=shown.length+' shown · '+marks.length+' planned · Plan Qty '+marks.reduce((n,d)=>n+d.n,0)+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
  $('approve').hidden=!verify
- $('pdf').textContent=verify?'FG PDF':'Dispatch PDF + Vehicles'
+ $('pdf').textContent=verify?'FG PDF':'PDF · Vehicle column'
  $('vehicles').hidden=verify;request++;result.textContent='';$('csv').textContent=verify?'FG CSV':'Plan CSV'
  }
 
@@ -229,7 +231,22 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  shown=[];plan.rows.forEach((x,j)=>{const scope=$('scope').value,date=$('planDate').value,has=!!x[6]?.length
  const ok=(!verify||plan.mark[x[5]]?.n>0)&&match(x,c,i)&&(!date||x[6]?.some(p=>p.date===date))&&(!scope||(scope==='app'&&x[6]?.some(p=>p.origin?.startsWith('App')&&(!date||p.date===date)))||(scope==='plan'&&has)||(scope==='old'&&!has&&x[3]>0)||(scope==='stock'&&x[3]>0)||(scope==='check'&&has&&!x[3]));$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals();if(lines.length)displayInvoices()
  }
- function jobCards(x){return [...new Set((x[6]||[]).map(p=>String(p.jc??'').trim()).filter(v=>v&&v!=='0'&&v!=='-'))].join(', ')||'—'}
+ function cards(x){
+ const list=[...(x[6]||[])].filter(p=>p.jc&&p.jc!=='0'&&p.jc!=='-'&&(!p.date||p.date<=day)).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')))
+ return [...new Set(list.map(p=>String(p.jc).trim()))]
+ }
+ function jobCards(x){const a=cards(x),picked=plan.card?.[x[5]]
+ return picked||(a.length>1?a[0]+' (latest)':a[0]||'—')}
+ function cardCell(x){
+ const a=cards(x)
+ if(verify||a.length<2)return jobCards(x)
+ const sel=document.createElement('select')
+ sel.add(new Option(a[0]+' (latest)',''))
+ for(const jc of a)sel.add(new Option(jc+' · '+(x[6].find(p=>String(p.jc).trim()===jc)?.date||''),jc))
+ sel.value=plan.card?.[x[5]]||''
+ sel.onchange=()=>{plan.card??={};plan.card[x[5]]=sel.value;plan.approved='';save();totals()}
+ return sel
+ }
  function draw(){
  $('verify').textContent=verify?'Back to planning':'FG verification'
  $('guide').textContent=verify?'Enter stock available for this plan. Zero means none available. Blank means not checked.':'Enter Plan Qty to select an item, even if FG is zero. Tick a blank row for handwritten planning.'
@@ -259,7 +276,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  const gap=document.createElement('span')
  function update(){gap.textContent=v.value===''?'Pending':String(Number(n.value)-Number(v.value))}
  update()
- for(const value of [tick,jobCards(x),c,item,n,...(verify?[v,gap,physical,r]:[])])tr.insertCell().append(value)
+ for(const value of [tick,cardCell(x),c,item,n,...(verify?[v,gap,physical,r]:[])])tr.insertCell().append(value)
  function remember(){plan.printFlags??={};plan.printFlags[id]=tick.checked}
  tick.onchange=()=>{remember();save();totals()}
  function edit(e){
@@ -366,29 +383,28 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  const seen=new Set()
  for(const row of rows){
  const c=row[0]
- if(!row[3]||seen.has(c))continue
- seen.add(c)
- row[0]+='\nVehicle (customer total) · '+(loads.get(c)||'Check in Vehicle Planner')
+ row.push(!row[3]?'—':seen.has(c)?'Included above':loads.get(c)||'Check in Vehicle Planner')
+ if(row[3])seen.add(c)
  }
  return rows
  }
  $('pdf').onclick=async()=>{
- const cols=headers(),chosen=printRows()
+ const cols=verify?headers():[...headers(),"Suggested Vehicle"],chosen=printRows()
  if(!chosen.length)return
  try{
  const status=!verify?"Dispatch planning":plan.approved&&chosen.every(x=>plan.mark[x[5]]?.v!=null)?'Confirmed rows · '+plan.approved:'Draft for review'
  const data=await sheet(chosen)
  if(!data)return alert('Selection changed. Download again.')
  const blob=dispatchPDF(day,cols,data,status)
- const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(verify?'FG_Verification_':'Dispatch_With_Vehicles_')+day+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(verify?'FG_Verification_':'Dispatch_Vehicle_Plan_')+day+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
  }catch(e){alert('PDF export failed: '+e.message+'. Use Print selected and Save as PDF.')}
  }
  $('print').onclick=async()=>{
- const cols=headers(),chosen=printRows();if(!chosen.length)return alert('Tick at least one item to print.')
+ const cols=verify?headers():[...headers(),"Suggested Vehicle"],chosen=printRows();if(!chosen.length)return alert('Tick at least one item to print.')
  const w=window.open('','_blank');if(!w)return alert('Allow print pop-ups for this portal.')
  const doc=w.document;doc.title='Dispatch '+day
  doc.body.textContent='Preparing plan…';const data=await sheet(chosen);if(w.closed)return;if(!data){doc.body.textContent='Selection changed. Print again.';return}doc.body.textContent=''
- const style=doc.createElement('style');style.textContent='td:first-child{white-space:pre-line}@page{size:A4 landscape;margin:10mm}body{font:10pt Arial;color:#14334a}table{width:100%;border-collapse:collapse}td,th{padding:5px;border:1px solid #9aafb9;height:9mm}td:nth-child(7){width:19%}tr{break-inside:avoid}th{background:#eef5f5}'
+ const style=doc.createElement('style');style.textContent='td:first-child{white-space:pre-line}td:nth-child(5){font-weight:bold;color:#086a62}@page{size:A4 landscape;margin:10mm}body{font:10pt Arial;color:#14334a}table{width:100%;border-collapse:collapse}td,th{padding:5px;border:1px solid #9aafb9;height:9mm}td:nth-child(7){width:19%}tr{break-inside:avoid}th{background:#eef5f5}'
  doc.head.append(style)
  const title=doc.createElement('h2');title.textContent='STARISH  /  '+(verify?'FG verification':'Dispatch plan')+'  ·  '+day+'  /  '+chosen.length+' lines'
  const table=doc.createElement('table');doc.body.append(title,verify?'FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.':'',table)
@@ -423,7 +439,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
 export function dispatchPDF(day,cols,rows,stamp){
  const canvas=document.createElement('canvas');canvas.width=2526;canvas.height=1785
  const ctx=canvas.getContext('2d');ctx.scale(3,3)
- const navy='#15354a',green='#086a62',dispatch=cols.length===4,edges=dispatch?[26,235,571,688,816]:[26,103,223,425,490,568,625,816]
+ const navy='#15354a',green='#086a62',dispatch=cols.length<=5,edges=cols.length===5?[26,185,418,506,616,816]:dispatch?[26,235,571,688,816]:[26,103,223,425,490,568,625,816]
  function font(size,bold=false){ctx.font=(bold?'bold ':'')+size+'px Arial, sans-serif'}
  function label(s,x,y,color=navy){ctx.fillStyle=color;ctx.fillText(String(s),x,y)}
  function wrap(value,width){
