@@ -300,23 +300,33 @@ async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();S.c
   $('#msg').textContent=S.items.length?S.items.length+' items'+(c?' for '+c:'')+(q?' matching "'+q+'"':'')+'. Tick the items going today, then press Next to enter qty.':'No item found'+(q?' for "'+q+'"':'')+(c?' for this customer':'')+'. Try a shorter word, or clear the customer box.';}
  catch(e){$('#msg').textContent='Could not load: '+e.message;}draw();}
 if(new URLSearchParams(location.search).has('suggestOnly')){
- window.suggestDispatch=async groups=>{
+ function boardFromName(name){
+ const m=/\b(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*(cm|mm)\b/i.exec(name)
+ const ply=Number(name.match(/\b([357])\s*-?\s*ply/i)?.[1])
+ if(!m||!ply||!/\bboard\b/i.test(name)||/[\dx×*]\s*[x×*]\s*$/i.test(name.slice(0,m.index)))return null
+ const factor=m[3].toLowerCase()==='cm'?10:1
+ return {name,spec:{cat:'BOARD',ply,l:+m[1]*factor,w:+m[2]*factor}}
+}
+window.suggestDispatch=async (groups,names)=>{
  S.veh=(await rpc('dsp_vehicles')||[]).filter(v=>v.l_ft>0&&v.w_ft>0&&v.h_ft>0&&pl(v)>0);
  if(!S.veh.length)throw Error('No vehicles');
  const result=[];
  for(const [customer,items] of groups){
  try{
- const list=[],missing=[];
+ const list=[],missing=[];let estimated=false;
  for(const [code,qty] of items){
- const matches=code?(await rpc('dsp_items',{p_customer:null,p_q:code})||[]).filter(it=>String(it.code).trim().toUpperCase()===code):[];
- if(matches.length!==1||!piece(matches[0]))missing.push(code||'item code missing');
- else list.push({it:matches[0],qty});
+ const exact=rows=>(rows||[]).filter(it=>String(it.code).trim().toUpperCase()===code&&piece(it))
+ let hits=code?exact(await rpc('dsp_items',{p_customer:null,p_q:code})):[]
+ if(code&&hits.length!==1)hits=exact(await rpc('dsp_items',{p_customer:customer,p_q:null}))
+ const it=hits.length===1?hits[0]:boardFromName(names?.get(customer)?.get(code)||'')
+ if(!it||!piece(it))missing.push(code||'item code missing')
+ else {if(hits.length!==1)estimated=true;list.push({it,qty})}
  }
  if(missing.length){result.push(customer+' — Check item / dimensions · '+missing.join(', '));continue}
  const {trucks}=plan(list);
  const complete=list.every(x=>trucks.flatMap(t=>t.rows).reduce((n,r)=>n+(r.x.it===x.it?r.x.qty:0),0)===x.qty);
  const ok=complete&&trucks.every(t=>!t.bad.length&&t.pct<=97&&t.wpct!=null&&t.wpct<=100);
- result.push(customer+' — '+(ok?trucks.map(t=>t.v.name+' (~'+fmt(t.wt)+' kg)').join(' + '):'Check fit and payload in Vehicle Planner'));
+ result.push(customer+' — '+(ok?(estimated?'Est. by size · ':'')+trucks.map(t=>t.v.name+' (~'+fmt(t.wt)+' kg)').join(' + '):'Check fit and payload in Vehicle Planner'));
  }catch{result.push(customer+' — Unable to check vehicle. Retry.')}
  }
  return result;
