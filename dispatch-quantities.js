@@ -131,7 +131,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  <details ${typeof fetchDay==="function"?"open":"hidden"} style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
 <label>Verified FG closing <input type="date" id="closing"></label><button id="invoices">Check invoices</button>
 <small>From the day after verified closing through dispatch date. Item totals across customers. Freight excluded. Verify cancellations and returns. No stock deduction.</small>
-<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button id="loadSQL">Open SQL plan</button><button id="saveSQL">Save to SQL</button><button id="editPlan">Edit Plan</button><button id="addPlan">+ Add Job</button><label>Select date <input type="date" id="calendar" value="${today}"></label><label>Saved plans <select id="past"></select></label><button id="comparePlan">Plan vs Actual</button><button id="resetPlan" style="background:#943d2e">Clear local draft</button><button id="undoPlan">Restore deleted plan</button></div><p id="sqlMessage" role="status"></p><div id="comparison" style="overflow:auto;max-height:420px"></div><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th>Dispatch Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th class="fgcheck">Remarks</th><th id="actionHeader">Edit</th></tr></thead><tbody id="rows"></tbody></table></div>`
+<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button id="loadSQL">Open SQL plan</button><button id="saveSQL">Save to SQL</button><button id="editPlan">Edit Plan</button><button id="addPlan">+ Add Job</button><label>Select date <input type="date" id="calendar" value="${today}"></label><label>Saved plans <select id="past"></select></label><button id="comparePlan">Plan vs Actual</button><button id="resetPlan" style="background:#943d2e">Clear local draft</button><button id="undoPlan">Restore deleted plan</button></div><p id="sqlMessage" role="status"></p><div id="comparison" style="overflow:auto;max-height:420px"></div><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th>Dispatch Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th class="fgcheck">Remarks</th><th id="allocationHeader">Vehicle / Split Qty</th><th id="actionHeader">Edit</th></tr></thead><tbody id="rows"></tbody></table></div>`
  let sqlBase=null,editNo=0,plan,version=0,key,shown=[],day,verify=false
  $('back').onclick=back
  $('back').hidden=!back
@@ -190,6 +190,63 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  $('invoices').onclick=checkInvoices
  $('closing').onchange=()=>{resetInvoices();localStorage.setItem('starish.cutoff:'+owner+day,$('closing').value)}
+ function validSplit(parts,n){
+ return Array.isArray(parts)&&parts.length>0&&parts.every(p=>Array.isArray(p)&&Number.isSafeInteger(p[0])&&p[0]>0&&Number.isSafeInteger(p[1])&&p[1]>0)&&new Set(parts.map(p=>p[0])).size===parts.length&&parts.reduce((sum,p)=>sum+p[1],0)===n
+ }
+ function partsOf(x){
+ const d=plan.mark[x[5]]
+ if(!d?.n)return []
+ return d.parts||[[1,d.n]]
+ }
+ function assigned(rows){
+ return rows.flatMap(x=>{
+ const parts=partsOf(x)
+ if(!parts.length)return [{x,qty:'',v:0}]
+ if(!validSplit(parts,plan.mark[x[5]].n))throw Error('Check vehicle quantities · '+x[1])
+ return parts.map(([v,qty])=>({x,qty,v,key:x[0]+' · V'+v}))
+ }).sort((a,b)=>a.x[0].localeCompare(b.x[0])||a.v-b.v)
+ }
+ function allocate(x,button){
+ const id=x[5],d=plan.mark[id],n=d?.n
+ if(!n)return
+ const dlg=document.createElement('dialog')
+ dlg.style.cssText='max-width:min(94vw,560px);border:0;border-radius:14px;padding:24px;color:#16354b;box-shadow:0 8px 60px #16354b40'
+ dlg.innerHTML='<h2>Vehicle allocation</h2><p></p><b></b><p>Use the same vehicle number for items travelling together for this customer. Add a row to split one item.</p><div></div><button type="button">+ Add vehicle</button><h3 role="status"></h3><footer><button>Apply split</button> <button>Cancel</button></footer>'
+ const area=dlg.querySelector('div'),[add,apply,cancel]=dlg.querySelectorAll('button')
+ dlg.querySelector('p').textContent=x[0]+' · '+x[1]
+ dlg.querySelector('b').textContent='Dispatch Plan Qty '+n
+ const parts=partsOf(x).map(p=>p.slice())
+ function check(){
+ const sum=parts.reduce((a,p)=>a+p[1],0),unique=new Set(parts.map(p=>p[0])).size===parts.length
+ dlg.querySelector('h3').textContent='Assigned '+sum+' / '+n+' · '+(!unique?'Duplicate vehicle':sum>n?'Excess '+(sum-n):sum<n?'Remaining '+(n-sum):validSplit(parts,n)?'Balanced':'Enter positive whole numbers')
+ apply.disabled=!validSplit(parts,n)
+ }
+ function paint(){
+ area.replaceChildren()
+ parts.forEach((p,i)=>{
+ const line=document.createElement('div')
+ line.style.cssText='display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0'
+ for(const [j,label] of ['Vehicle V','Qty'].entries()){
+ const input=document.createElement('input')
+ input.type='number';input.min=1;input.step=1;input.style.width=j?'110px':'72px';input.value=p[j]||'';input.setAttribute('aria-label',label+' '+(i+1))
+ input.oninput=()=>{p[j]=Number(input.value);check()}
+ line.append(label,input)
+ }
+ const del=document.createElement('button');del.textContent='Remove';del.disabled=parts.length===1
+ del.onclick=()=>{parts.splice(i,1);paint()}
+ line.append(del);area.append(line)
+ })
+ check()
+ }
+ add.onclick=()=>{let v=1;while(parts.some(p=>p[0]===v))v++;parts.push([v,Math.max(0,n-parts.reduce((a,p)=>a+p[1],0))]);paint()}
+ cancel.onclick=()=>dlg.close()
+ apply.onclick=()=>{
+ if(!validSplit(parts,n)||plan.mark[id]!==d||d.n!==n)return
+ d.parts=parts.sort((a,b)=>a[0]-b[0]);plan.approved='';save();button();totals();dlg.close()
+ }
+ dlg.onclose=()=>dlg.remove()
+ root.append(dlg);paint();dlg.showModal()
+ }
  function printRows(){return plan.rows.filter(x=>(!verify||plan.mark[x[5]]?.n>0)&&(plan.printFlags?.[x[5]]??(plan.mark[x[5]]?.n>0)))}
  const result=document.createElement('div')
  result.style.cssText='white-space:pre-line;padding:8px;color:#086a62'
@@ -197,16 +254,15 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  let request=0
  $('suggest').onclick=()=>suggestLoads(false)
  async function suggestLoads(exporting,payload){
- const groups=new Map(),names=new Map()
- for(const x of (payload?plan.rows.filter(r=>plan.mark[r[5]]?.n>0):printRows())){
- const qty=plan.mark[x[5]]?.n
+ const groups=new Map(),names=new Map(),routing=new Map()
+ const selected=payload?plan.rows.filter(r=>plan.mark[r[5]]?.n>0):printRows()
+ for(const {x,qty,v,key} of assigned(selected)){
  if(exporting&&!qty)continue
  if(!qty||root.querySelector('#grid input:invalid'))return alert('Enter a valid plan qty for every selected item.')
  const code=String(x[2]||'').trim().toUpperCase()
- if(!groups.has(x[0]))groups.set(x[0],new Map())
- if(!names.has(x[0]))names.set(x[0],new Map())
- names.get(x[0]).set(code,x[1])
- const items=groups.get(x[0]);items.set(code,(items.get(code)||0)+qty)
+ if(!groups.has(key)){groups.set(key,new Map());names.set(key,new Map());routing.set(key,{customer:x[0],v})}
+ names.get(key).set(code,x[1])
+ const items=groups.get(key);items.set(code,(items.get(code)||0)+qty)
  }
  if(!groups.size&&exporting)return new Map()
  if(!groups.size)return alert('Select items and enter plan quantities.')
@@ -214,19 +270,23 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  frame.hidden=true;result.textContent='Checking selected loads by customer…'
  try{
  const ready=new Promise((resolve,reject)=>{frame.onload=resolve;frame.onerror=reject})
- frame.src='./vehicle.html?suggestOnly=1&v=5';root.append(frame)
- const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups,names,payload)),new Promise((_,reject)=>setTimeout(reject,90000))])
- if(id===request)result.textContent=['Estimated per customer · Verify dimensions and rated payload before loading.',...rows].join('\n')
+ frame.src='./vehicle.html?suggestOnly=1&v=6';root.append(frame)
+ const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups,names,payload,routing)),new Promise((_,reject)=>setTimeout(reject,90000))])
+ if(id===request)result.textContent=['Estimated per vehicle group · Verify dimensions and rated payload before loading.',...rows].join('\n')
  return new Map([...groups.keys()].map((c,i)=>[c,rows[i].slice(String(c).length+3)]))
  }catch{if(id===request)result.textContent='Suggestions unavailable. Open Vehicle Planner or retry.';return new Map()}
  finally{frame.remove()}
  }
  function totals(){
- const count=root.querySelector('#grid input:invalid')?0:printRows().length,marks=Object.values(plan.mark).filter(d=>d.n>0)
+ const broken=plan.rows.some(x=>plan.mark[x[5]]?.n>0&&!validSplit(partsOf(x),plan.mark[x[5]].n))
+ const count=broken||root.querySelector('#grid input:invalid')?0:printRows().length
+ $('suggest').disabled=broken;$('saveSQL').disabled=broken
+ $('approve').disabled=broken
+ const marks=Object.values(plan.mark).filter(d=>d.n>0)
  $('print').textContent='Print selected ('+count+')'
  $('print').disabled=$('pdf').disabled=$('csv').disabled=!count
  const checked=marks.filter(d=>d.v!=null)
- $('tot').textContent=shown.length+' shown · '+marks.length+' planned · Plan Qty '+marks.reduce((n,d)=>n+d.n,0)+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
+ $('tot').textContent=(broken?'Fix split · Vehicle quantities must match Plan Qty. ':'')+shown.length+' shown · '+marks.length+' planned · Plan Qty '+marks.reduce((n,d)=>n+d.n,0)+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
  $('approve').hidden=!verify
  $('pdf').textContent=verify?'FG PDF':'PDF · Vehicle column'
  $('vehicles').hidden=verify;request++;result.textContent='';$('csv').textContent=verify?'FG CSV':'Plan CSV'
@@ -261,11 +321,11 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  return sel
  }
  function draw(){
- datesMenu();$('actionHeader').hidden=verify
+ datesMenu();$('allocationHeader').hidden=$('actionHeader').hidden=verify
  $('resetPlan').hidden=verify;$('undoPlan').hidden=verify||$('undoPlan').hidden
  const previousScope=$('scope').value
  $('verify').textContent=verify?'Back to planning':'FG verification'
- $('guide').textContent=verify?'Enter stock available for this plan. Zero means none available. Blank means not checked.':'Enter Plan Qty to select an item, even if FG is zero. Tick a blank row for handwritten planning.'
+ $('guide').textContent=verify?'Enter stock available for this plan. Zero means none available. Blank means not checked.':'Enter Plan Qty. Use Vehicle / Split Qty to assign V1, V2 or split a row. Groups restart for each customer.'
  root.querySelectorAll('.fgcheck').forEach(el=>el.hidden=!verify)
  $('source').textContent=plan.source
  const dates=[...new Set(plan.rows.flatMap(x=>(x[6]||[]).map(p=>p.date).filter(Boolean)))].sort().reverse()
@@ -293,6 +353,13 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  function update(){gap.textContent=v.value===''?'Pending':String(Number(n.value)-Number(v.value))}
  update()
  for(const value of [tick,cardCell(x),c,item,n,...(verify?[v,gap,physical,r]:[])])tr.insertCell().append(value)
+ const split=document.createElement('button')
+ function labelSplit(){
+ const parts=partsOf(x)
+ split.disabled=!parts.length;split.style.whiteSpace='nowrap'
+ split.textContent=parts.length?(validSplit(parts,plan.mark[id].n)?parts.map(([v,q])=>'V'+v+' × '+q).join(' / '):'Fix split')+' · Edit':'Enter qty'
+ }
+ if(!verify){tr.insertCell().append(split);labelSplit();split.onclick=()=>allocate(x,labelSplit)}
  const remove=document.createElement('button')
  if(!verify){
  remove.textContent='Remove';tr.insertCell().append(remove)
@@ -308,8 +375,11 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  function edit(e){
  if(e.target===n){physical.value='Not checked';v.value='';tick.checked=n.value!=='';remember()}
  update()
- if(n.value||r.value)plan.mark[id]={physical:physical.value,n:n.validity.valid?Number(n.value):0,v:v.value!==''&&v.validity.valid?Number(v.value):null,r:r.value}
+ const prior=plan.mark[id]?.parts
+ const parts=prior?.length===1&&Number(n.value)>0?[[prior[0][0],Number(n.value)]]:prior
+ if(n.value||r.value)plan.mark[id]={parts,physical:physical.value,n:n.validity.valid?Number(n.value):0,v:v.value!==''&&v.validity.valid?Number(v.value):null,r:r.value}
  else delete plan.mark[id]
+ labelSplit()
  plan.approved='';save();totals()
  }
  physical.onchange=n.oninput=v.oninput=r.oninput=edit
@@ -457,7 +527,9 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const group=out[customer]??={items:Object.create(null),meta:Object.create(null),trucks:[]}
  if(group.items[code])throw Error('Duplicate '+code)
  group.items[code]=n
- group.meta[code]={customer,code,name,jc:jobCards(x),source:'dispatch-portal'}
+ const parts=partsOf(x)
+ if(!validSplit(parts,n))throw Error('Fix vehicle split for '+name)
+ group.meta[code]={customer,code,name,jc:jobCards(x),source:'dispatch-portal',parts}
  }
  return out
  }
@@ -468,7 +540,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!g?.items||Array.isArray(g.items))throw Error('Unknown plan format')
  for(const [code,n] of Object.entries(g.items)){
  if(!Number.isSafeInteger(+n)||+n<=0)throw Error('Check SQL quantity')
- rows.push([customer,code,+n,g.meta?.[code]?.name||code,g.meta?.[code]?.jc||''])
+ rows.push([customer,code,+n,g.meta?.[code]?.name||code,g.meta?.[code]?.jc||'',g.meta?.[code]?.parts||[[1,+n]]])
  }
  }
  return rows.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))
@@ -486,11 +558,12 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!list.length){msg.textContent='No shared plan for '+date+'. Local draft unchanged.';return}
  if((Object.keys(plan.mark).length||printRows().length)&&!confirm('Open '+list.length+' SQL items for '+date+' and replace this local draft, including local FG checks?')){msg.textContent='Local draft retained.';return}
  const next={...plan,rows:[...plan.rows],card:{},mark:{},printFlags:{},approved:''}
- for(const [customer,code,n,name,jc] of list){
+ for(const [customer,code,n,name,jc,parts] of list){
+ if(!validSplit(parts,n))throw Error('Check saved vehicle split for '+code)
  const x=suggestions({jobs:[{customer,code,model:name}]})[0]
  if(next.mark[x[5]])throw Error('Duplicate item. Check customer names.')
  if(!next.rows.some(r=>r[5]===x[5]))next.rows.push(x)
- next.mark[x[5]]={n,v:null,r:'',physical:'Not checked'}
+ next.mark[x[5]]={n,parts,v:null,r:'',physical:'Not checked'}
  if(jc&&jc!=='—')next.card[x[5]]=String(jc).replace(/ \(latest\)$/,'')
  }
  const before=plan;plan=next
@@ -513,7 +586,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!current())return
  if(JSON.stringify(unpackDay(saved))!==JSON.stringify(entries))throw Error('SQL verification failed. Check the shared plan before retrying.')
  sqlBase=JSON.stringify(saved)
- msg.textContent='SQL saved and checked · '+date+' · '+entries.length+' items'+(Object.values(out).some(g=>!g.trucks.length)?' · Check missing vehicles.':'')
+ msg.textContent='SQL saved and checked · '+date+' · '+entries.length+' items'+(Object.values(out).some(g=>g.trucks.length<new Set(Object.values(g.meta).flatMap(m=>m.parts.map(p=>p[0]))).size)?' · Check missing vehicles.':'')
  }catch(e){if(current())msg.textContent=e.message}
  finally{$('saveSQL').disabled=$('loadSQL').disabled=false}
  }
@@ -564,14 +637,16 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  async function sheet(chosen){
  const rows=chosen.map(values)
  if(verify)return rows
- const snapshot=JSON.stringify([day,rows])
+ const rev=editNo
  const loads=await suggestLoads(true)
- if(verify||snapshot!==JSON.stringify([day,printRows().map(values)]))return null
- for(const row of rows)row.push(loads.get(row[0])||(row[3]?'Check in Vehicle Planner':'—'))
- return rows
+ if(verify||rev!==editNo)return null
+ return splitLines(chosen,loads)
+ }
+ function splitLines(chosen,loads){
+ return assigned(chosen).map(({x,v,key,qty})=>[...values(x).slice(0,3),qty,v?'V'+v:'—',loads?.get(key)||(qty?'Check in Vehicle Planner':'—')])
  }
  $('pdf').onclick=async()=>{
- const cols=verify?headers():[...headers(),"Suggested Vehicle"],chosen=printRows()
+ const cols=verify?headers():['Customer Name','Item Name','Job Card No','Load Qty','Group','Suggested Vehicle'],chosen=printRows()
  if(!chosen.length)return
  try{
  const status=!verify?"Dispatch planning":plan.approved&&chosen.every(x=>plan.mark[x[5]]?.v!=null)?'Confirmed rows · '+plan.approved:'Draft for review'
@@ -582,14 +657,14 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }catch(e){alert('PDF export failed: '+e.message+'. Use Print selected and Save as PDF.')}
  }
  $('print').onclick=async()=>{
- const cols=verify?headers():[...headers(),"Suggested Vehicle"],chosen=printRows();if(!chosen.length)return alert('Tick at least one item to print.')
+ const cols=verify?headers():['Customer Name','Item Name','Job Card No','Load Qty','Group','Suggested Vehicle'],chosen=printRows();if(!chosen.length)return alert('Tick at least one item to print.')
  const w=window.open('','_blank');if(!w)return alert('Allow print pop-ups for this portal.')
  const doc=w.document;doc.title='Dispatch '+day
  doc.body.textContent='Preparing plan…';const data=await sheet(chosen);if(w.closed)return;if(!data){doc.body.textContent='Selection changed. Print again.';return}doc.body.textContent=''
  const style=doc.createElement('style');style.textContent='td:first-child{white-space:pre-line}td:nth-child(5){font-weight:bold;color:#086a62}@page{size:A4 landscape;margin:10mm}body{font:10pt Arial;color:#14334a}table{width:100%;border-collapse:collapse}td,th{padding:5px;border:1px solid #9aafb9;height:9mm}td:nth-child(7){width:19%}tr{break-inside:avoid}th{background:#eef5f5}'
  doc.head.append(style)
- const title=doc.createElement('h2');title.textContent='STARISH  /  '+(verify?'FG verification':'Dispatch plan')+'  ·  '+day+'  /  '+chosen.length+' lines'
- const table=doc.createElement('table');doc.body.append(title,verify?'FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.':'Vehicle and weight are customer totals repeated on each item. Count each load once.',table)
+ const title=doc.createElement('h2');title.textContent='STARISH  /  '+(verify?'FG verification':'Dispatch plan')+'  ·  '+day+'  /  '+data.length+' lines'
+ const table=doc.createElement('table');doc.body.append(title,verify?'FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.':'Group numbers restart per customer. Count the suggested weight once per group.',table)
  const hr=table.createTHead().insertRow();for(const col of cols){const th=doc.createElement('th');th.textContent=col;hr.append(th)}
  const body=table.createTBody()
  for(const row of data){const tr=body.insertRow();row.forEach((v,i)=>tr.insertCell().textContent=v)}
@@ -597,7 +672,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  $('csv').onclick=()=>{
  if(!printRows().length)return
- const cols=headers(),lines=!verify?[cols,...printRows().map(values)]:[['Date',...cols,'Confirmed IST'],...printRows().map(x=>[day,...values(x),plan.mark[x[5]]?.v!=null?plan.approved||'':''])]
+ const cols=headers(),lines=!verify?[[...cols.slice(0,3),'Load Qty','Vehicle Group'],...splitLines(printRows()).map(r=>r.slice(0,5))]:[['Date',...cols,'Confirmed IST'],...printRows().map(x=>[day,...values(x),plan.mark[x[5]]?.v!=null?plan.approved||'':''])]
  const csv=lines.map(line=>line.map(v=>'"'+String(v).replace(/^(\s*[=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
  const a=document.createElement('a');a.download=(verify?'FG_Verification_':'Dispatch_')+day+'.csv';a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
  }
@@ -622,7 +697,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
 export function dispatchPDF(day,cols,rows,stamp){
  const canvas=document.createElement('canvas');canvas.width=2526;canvas.height=1785
  const ctx=canvas.getContext('2d');ctx.scale(3,3)
- const navy='#15354a',green='#086a62',dispatch=cols.length<=5,edges=cols.length===5?[26,185,418,506,616,816]:dispatch?[26,235,571,688,816]:[26,103,223,425,490,568,625,816]
+ const navy='#15354a',green='#086a62',dispatch=cols.length<=6,edges=cols.length===6?[26,171,386,467,534,585,816]:cols.length===5?[26,185,418,506,616,816]:dispatch?[26,235,571,688,816]:[26,103,223,425,490,568,625,816]
  function font(size,bold=false){ctx.font=(bold?'bold ':'')+size+'px Arial, sans-serif'}
  function label(s,x,y,color=navy){ctx.fillStyle=color;ctx.fillText(String(s),x,y)}
  function wrap(value,width){
@@ -653,7 +728,7 @@ export function dispatchPDF(day,cols,rows,stamp){
  font(10,true);label('STARISH   /   DISPATCH PLANNING',26,24,green);label('PAGE '+(i+1)+' / '+pages.length,741,24)
  font(18,true);label((dispatch?'Dispatch plan  |  ':'FG verification  |  ')+day,26,47)
  font(10,true);label(rows.length+' selected   |   Plan qty '+rows.reduce((a,r)=>a+Number(r[3]),0).toLocaleString('en-IN'),570,47)
- font(9);if(dispatch)label('Vehicle and weight repeat for each customer. Count each load once. Verify payload.',26,65)
+ font(9);if(dispatch)label('Groups restart per customer. Count weight once per group. Verify payload.',26,65)
  else label('FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.',26,65)
  label(stamp,570,65,green)
  ctx.fillStyle=navy;ctx.fillRect(26,76,790,24);font(9,true)
