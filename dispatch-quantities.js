@@ -182,15 +182,18 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  result.style.cssText='white-space:pre-line;padding:8px;color:#086a62'
  $('vehicles').append(result)
  let request=0
- $('suggest').onclick=async()=>{
+ $('suggest').onclick=()=>suggestLoads(false)
+ async function suggestLoads(exporting){
  const groups=new Map()
  for(const x of printRows()){
  const qty=plan.mark[x[5]]?.n
+ if(exporting&&!qty)continue
  if(!qty||root.querySelector('#grid input:invalid'))return alert('Enter a valid plan qty for every selected item.')
  const code=String(x[2]||'').trim().toUpperCase()
  if(!groups.has(x[0]))groups.set(x[0],new Map())
  const items=groups.get(x[0]);items.set(code,(items.get(code)||0)+qty)
  }
+ if(!groups.size&&exporting)return new Map()
  if(!groups.size)return alert('Select items and enter plan quantities.')
  const id=++request,frame=document.createElement('iframe')
  frame.hidden=true;result.textContent='Checking selected loads by customer…'
@@ -199,7 +202,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  frame.src='./vehicle.html?suggestOnly=1';root.append(frame)
  const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups)),new Promise((_,reject)=>setTimeout(reject,90000))])
  if(id===request)result.textContent=['Estimated per customer · Verify dimensions and rated payload before loading.',...rows].join('\n')
- }catch{if(id===request)result.textContent='Suggestions unavailable. Open Vehicle Planner or retry.'}
+ return new Map([...groups.keys()].map((c,i)=>[c,rows[i].slice(String(c).length+3)]))
+ }catch{if(id===request)result.textContent='Suggestions unavailable. Open Vehicle Planner or retry.';return new Map()}
  finally{frame.remove()}
  }
  function totals(){
@@ -209,6 +213,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  const checked=marks.filter(d=>d.v!=null)
  $('tot').textContent=shown.length+' shown · '+marks.length+' planned · Plan Qty '+marks.reduce((n,d)=>n+d.n,0)+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
  $('approve').hidden=!verify
+ $('pdf').textContent=verify?'FG PDF':'Dispatch PDF + Vehicles'
  $('vehicles').hidden=verify;request++;result.textContent='';$('csv').textContent=verify?'FG CSV':'Plan CSV'
  }
 
@@ -352,26 +357,44 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  }
  const values=x=>{const d=plan.mark[x[5]];if(!verify)return [x[0],x[1]||x[2],jobCards(x),d?.n||""];return [jobCards(x),x[0],x[2]+' · '+x[1]+' '+(x[6]||[]).map(p=>(p.jc?'JC '+p.jc+' ':'')+(p.progress||'Stage unknown')).join(' | '),d?.n||'',d?.v??'',d?.v==null?'':d.n-d.v,[d?.physical,d?.r].filter(Boolean).join(' · ')]}
  const headers=()=>verify?['Job Card No','Customer','Item','Plan Qty','FG verified','Gap','Physical check / notes']:['Customer Name','Item Name','Job Card No','Dispatch Plan Qty']
- $('pdf').onclick=()=>{
+ async function sheet(chosen){
+ const rows=chosen.map(values)
+ if(verify)return rows
+ const snapshot=JSON.stringify([day,rows])
+ const loads=await suggestLoads(true)
+ if(verify||snapshot!==JSON.stringify([day,printRows().map(values)]))return null
+ const seen=new Set()
+ for(const row of rows){
+ const c=row[0]
+ if(!row[3]||seen.has(c))continue
+ seen.add(c)
+ row[0]+='\nVehicle (customer total) · '+(loads.get(c)||'Check in Vehicle Planner')
+ }
+ return rows
+ }
+ $('pdf').onclick=async()=>{
  const cols=headers(),chosen=printRows()
  if(!chosen.length)return
  try{
  const status=!verify?"Dispatch planning":plan.approved&&chosen.every(x=>plan.mark[x[5]]?.v!=null)?'Confirmed rows · '+plan.approved:'Draft for review'
- const blob=dispatchPDF(day,cols,chosen.map(values),status)
- const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(verify?'FG_Verification_':'Dispatch_Plan_')+day+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ const data=await sheet(chosen)
+ if(!data)return alert('Selection changed. Download again.')
+ const blob=dispatchPDF(day,cols,data,status)
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(verify?'FG_Verification_':'Dispatch_With_Vehicles_')+day+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
  }catch(e){alert('PDF export failed: '+e.message+'. Use Print selected and Save as PDF.')}
  }
- $('print').onclick=()=>{
+ $('print').onclick=async()=>{
  const cols=headers(),chosen=printRows();if(!chosen.length)return alert('Tick at least one item to print.')
  const w=window.open('','_blank');if(!w)return alert('Allow print pop-ups for this portal.')
  const doc=w.document;doc.title='Dispatch '+day
- const style=doc.createElement('style');style.textContent='@page{size:A4 landscape;margin:10mm}body{font:10pt Arial;color:#14334a}table{width:100%;border-collapse:collapse}td,th{padding:5px;border:1px solid #9aafb9;height:9mm}td:nth-child(7){width:19%}tr{break-inside:avoid}th{background:#eef5f5}'
+ doc.body.textContent='Preparing plan…';const data=await sheet(chosen);if(w.closed)return;if(!data){doc.body.textContent='Selection changed. Print again.';return}doc.body.textContent=''
+ const style=doc.createElement('style');style.textContent='td:first-child{white-space:pre-line}@page{size:A4 landscape;margin:10mm}body{font:10pt Arial;color:#14334a}table{width:100%;border-collapse:collapse}td,th{padding:5px;border:1px solid #9aafb9;height:9mm}td:nth-child(7){width:19%}tr{break-inside:avoid}th{background:#eef5f5}'
  doc.head.append(style)
  const title=doc.createElement('h2');title.textContent='STARISH  /  '+(verify?'FG verification':'Dispatch plan')+'  ·  '+day+'  /  '+chosen.length+' lines'
  const table=doc.createElement('table');doc.body.append(title,verify?'FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.':'',table)
  const hr=table.createTHead().insertRow();for(const col of cols){const th=doc.createElement('th');th.textContent=col;hr.append(th)}
  const body=table.createTBody()
- for(const x of chosen){const tr=body.insertRow();values(x).forEach((v,i)=>tr.insertCell().textContent=v)}
+ for(const row of data){const tr=body.insertRow();row.forEach((v,i)=>tr.insertCell().textContent=v)}
  doc.body.append(doc.createElement('br'),'Dispatch in-charge ___________________    Time __________'+(verify?'    FG Manager _____________________':''));w.print()
  }
  $('csv').onclick=()=>{
@@ -415,7 +438,7 @@ export function dispatchPDF(day,cols,rows,stamp){
  const pages=[[]];let used=0
  font(9)
  for(const row of rows){
- const cells=row.map((v,i)=>wrap(v,edges[i+1]-edges[i]-12))
+ const cells=row.map((v,i)=>String(v).split('\n').flatMap(line=>wrap(line,edges[i+1]-edges[i]-12)))
  const height=Math.max(31,12+11*Math.max(...cells.map(c=>c.length)))
  if(height>434)throw Error('Please shorten the note for row '+row[0])
  if(used+height>434){pages.push([]);used=0}
@@ -431,7 +454,8 @@ export function dispatchPDF(day,cols,rows,stamp){
  font(10,true);label('STARISH   /   DISPATCH PLANNING',26,24,green);label('PAGE '+(i+1)+' / '+pages.length,741,24)
  font(18,true);label((dispatch?'Dispatch plan  |  ':'FG verification  |  ')+day,26,47)
  font(10,true);label(rows.length+' selected   |   Plan qty '+rows.reduce((a,r)=>a+Number(r[3]),0).toLocaleString('en-IN'),570,47)
- font(9);if(!dispatch)label('FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.',26,65)
+ font(9);if(dispatch)label('One estimate per customer. Verify size and rated payload before loading.',26,65)
+ else label('FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.',26,65)
  label(stamp,570,65,green)
  ctx.fillStyle=navy;ctx.fillRect(26,76,790,24);font(9,true)
  cols.forEach((col,j)=>label(col,edges[j]+6,91,'white'))
