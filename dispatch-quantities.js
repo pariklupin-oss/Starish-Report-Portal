@@ -1,4 +1,4 @@
-import {batches,parseReview,invoiceLines,mount as previous} from './dispatch-review.js?v=3'
+import {batches,invoiceLines,mount as previous} from './dispatch-review.js?v=3'
 function progressOf(entries){
  const stages=new Map(),seen=new Set(),num=x=>Number(String(x||0).replace(/,/g,''))||0
  for(const rec of entries){
@@ -106,7 +106,7 @@ export function match(x,c,i){
  return (customer.includes(search)||customer===search.replace(/packages$/,''))&&
   (norm(x[2]+' '+x[1]+' '+planLabel(x)).includes(q)||(x[6]||[]).some(p=>norm(p.wo).includes(q)||p.jc===q)||String(x[5])===i)
 }
-export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJobs){
+export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJobs,sql,manager=true){
  const root=host.attachShadow({mode:'open'}),$=id=>root.getElementById(id)
  const today=new Date(Date.now()+19800000).toISOString().slice(0,10)
  root.innerHTML=`<style>
@@ -119,7 +119,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  #grid td{vertical-align:top}summary{cursor:pointer;color:#096b62;font-weight:600}#grid details{margin-top:5px;font-size:13px}#grid p{max-width:440px;margin:6px 0}#grid input:invalid{outline:2px solid #b74b22}#grid input[type=number]{background:#f3fbfa}#source{font-size:12px}#grid input[type=text]{width:135px}#grid small{display:block} </style>
  <h2><button id="back">← Job Status</button> Dispatch Planning</h2><details id="difference" style="padding:12px;border:1px solid #b8d6cb;background:#f1faf6;margin-bottom:12px"></details>
  <label>Dispatch date <input type="date" id="day" value="${today}"></label>
- <button id="load">Refresh Plan + FG</button> <button id="verify">FG verification</button> <span id="vehicles"><button id="suggest">Suggest vehicles</button> <a href="./vehicle.html" target="_blank" rel="noopener">Vehicle Planner ↗</a></span> <details><summary>More filters & import</summary><label>Import review <input type="file" id="file" accept=".html"></label>
+ <button id="load">Refresh Plan + FG</button> <button id="verify">FG verification</button> <span id="vehicles"><button id="suggest">Suggest vehicles</button> <a href="./vehicle.html" target="_blank" rel="noopener">Vehicle Planner ↗</a></span> <details><summary>More filters</summary>
 
  <label>Show <select id="scope"><option value="">All plans + FG</option><option value="mine">My plan</option><option value="app">Production App only</option><option value="plan">Production plans</option><option value="stock">Positive FG</option><option value="old">FG without plan</option><option value="check">Plan awaiting FG</option></select></label>
  <label>Plan date <select id="planDate"><option value="">All dates</option></select></label>
@@ -127,13 +127,18 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  <label>Customer <input type="search" id="customer" list="names" placeholder="Customer name"></label><datalist id="names"></datalist>
  <label>Item <input type="search" id="item" placeholder="JC, WO, code, size or name"></label>
  <button id="clear">Clear filters</button><button id="print">Print selected</button><button id="pdf">Download PDF</button><button id="approve">Confirm verified plan</button><button id="csv">Plan CSV</button>
- <p id="guide"></p><small>Saved in this browser by user and date. Print or share the PDF for FG checks. No stock or ERP update.</small><div id="source"></div>
+ <p id="guide"></p><small>Drafts stay in this browser. Save to SQL shares all planned quantities for this date with Vehicle Planner. FG checks stay local. No stock or invoice changes.</small><div id="source"></div>
  <details ${typeof fetchDay==="function"?"open":"hidden"} style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
 <label>Verified FG closing <input type="date" id="closing"></label><button id="invoices">Check invoices</button>
 <small>From the day after verified closing through dispatch date. Item totals across customers. Freight excluded. Verify cancellations and returns. No stock deduction.</small>
-<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button id="editPlan">Edit Plan</button><button id="addPlan">+ Add Job</button><label>Select date <input type="date" id="calendar" value="${today}"></label><label>Saved plans <select id="past"></select></label><button id="comparePlan">Plan vs Actual</button><button id="resetPlan" style="background:#943d2e">Delete &amp; New Plan</button><button id="undoPlan">Restore deleted plan</button></div><div id="comparison" style="overflow:auto;max-height:420px"></div><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th>Dispatch Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th class="fgcheck">Remarks</th><th id="actionHeader">Edit</th></tr></thead><tbody id="rows"></tbody></table></div>`
- let plan,version=0,key,shown=[],day,verify=false
+<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button id="loadSQL">Open SQL plan</button><button id="saveSQL">Save to SQL</button><button id="editPlan">Edit Plan</button><button id="addPlan">+ Add Job</button><label>Select date <input type="date" id="calendar" value="${today}"></label><label>Saved plans <select id="past"></select></label><button id="comparePlan">Plan vs Actual</button><button id="resetPlan" style="background:#943d2e">Clear local draft</button><button id="undoPlan">Restore deleted plan</button></div><p id="sqlMessage" role="status"></p><div id="comparison" style="overflow:auto;max-height:420px"></div><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th>Dispatch Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th class="fgcheck">Remarks</th><th id="actionHeader">Edit</th></tr></thead><tbody id="rows"></tbody></table></div>`
+ let sqlBase=null,editNo=0,plan,version=0,key,shown=[],day,verify=false
  $('back').onclick=back
+ $('back').hidden=!back
+ $('difference').hidden=!back
+ $('verify').hidden=!manager
+ $('loadSQL').hidden=$('saveSQL').hidden=!sql
+ $('comparePlan').hidden=!readJobs&&!sql
  let comparisonId=0
  function clearComparison(){comparisonId++;$('comparison').replaceChildren()}
  function datesMenu(){
@@ -142,7 +147,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('past').replaceChildren(new Option('Open saved plan',''),...days.map(d=>new Option(d,d)))
  $('undoPlan').hidden=!localStorage.getItem('backup:'+key)
  }
- function save(keep=false){if(!keep)clearComparison();try{localStorage.setItem(key,JSON.stringify({...plan,rows:plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]||plan.source.startsWith('Imported')).map(x=>plan.source.startsWith('Imported')?x:[...x.slice(0,3),0,0,x[5],[],false])}));datesMenu();return true}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
+ function save(keep=false){if(!keep){clearComparison();editNo++;if(sql)$('sqlMessage').textContent='Local draft · Save to SQL to share changes.'}try{localStorage.setItem(key,JSON.stringify({...plan,rows:plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]||plan.source.startsWith('Imported')).map(x=>plan.source.startsWith('Imported')?x:[...x.slice(0,3),0,0,x[5],[],false])}));datesMenu();return true}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
  let invoiceVersion=0,lines=[]
  function displayInvoices(){
  const body=$('ilines');body.replaceChildren()
@@ -191,9 +196,9 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('vehicles').append(result)
  let request=0
  $('suggest').onclick=()=>suggestLoads(false)
- async function suggestLoads(exporting){
+ async function suggestLoads(exporting,payload){
  const groups=new Map(),names=new Map()
- for(const x of printRows()){
+ for(const x of (payload?plan.rows.filter(r=>plan.mark[r[5]]?.n>0):printRows())){
  const qty=plan.mark[x[5]]?.n
  if(exporting&&!qty)continue
  if(!qty||root.querySelector('#grid input:invalid'))return alert('Enter a valid plan qty for every selected item.')
@@ -209,8 +214,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  frame.hidden=true;result.textContent='Checking selected loads by customer…'
  try{
  const ready=new Promise((resolve,reject)=>{frame.onload=resolve;frame.onerror=reject})
- frame.src='./vehicle.html?suggestOnly=1&v=4';root.append(frame)
- const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups,names)),new Promise((_,reject)=>setTimeout(reject,90000))])
+ frame.src='./vehicle.html?suggestOnly=1&v=5';root.append(frame)
+ const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups,names,payload)),new Promise((_,reject)=>setTimeout(reject,90000))])
  if(id===request)result.textContent=['Estimated per customer · Verify dimensions and rated payload before loading.',...rows].join('\n')
  return new Map([...groups.keys()].map((c,i)=>[c,rows[i].slice(String(c).length+3)]))
  }catch{if(id===request)result.textContent='Suggestions unavailable. Open Vehicle Planner or retry.';return new Map()}
@@ -345,6 +350,21 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  async function refresh(){
  const id=++version;$('load').disabled=true
+ if(!fetchRows){
+ try{
+ const [prod,fg]=await Promise.allSettled([fetchProduction(),sql('dsp_items',{p_customer:null,p_q:null})])
+ if(id!==version||!host.isConnected)return
+ let data={jobs:[],old:(Array.isArray(fg.value)?fg.value:[]).map(x=>({...x,model:x.name}))}
+ let note='Production unavailable. '
+ try{data=productionPlans(prod.value,day,data,day<today?day:today);note='Production App · '+data.appCount+' job cards. '}catch{}
+ if(!data.old.length)note+='FG list unavailable. '
+ const rows=suggestions(data)
+ if(rows.length)replace(rows,note+'Check current FG before loading.')
+ else $('source').textContent=note+'No items returned. Retry refresh.'
+ }catch(e){$('source').textContent=e.message}
+ finally{if(id===version)$('load').disabled=false}
+ return
+ }
  const asOf=day<today?day:today
  try{let d=await batches(fetchRows,asOf,(count,from,to)=>{$('source').textContent='Loading FG · '+count+'/30 days checked · '+from+' to '+to},()=>id===version&&host.isConnected).catch(err=>{if(!fetchProduction||plan.rows.length)throw err;return {jobs:[],old:[],days:0}});if(id!==version||!host.isConnected)return
  let status='Plan vs FG only. '
@@ -368,12 +388,13 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  finally{if(id===version)$('load').disabled=false}
  }
  function openDay(){
+ $('sqlMessage').textContent='';sqlBase=null;editNo++
  clearComparison();$('scope').value=$('customer').value=$('item').value='';verify=false; version++;$('load').disabled=false;day=$('day').value||today;$('day').value=day;$('calendar').value=day
  resetInvoices()
  $('closing').value=localStorage.getItem('starish.cutoff:'+owner+day)||(day==='2026-12-17'?'2026-12-15':'')
  key='starish.dispatch.qty2:'+owner+':'+day
  const old=localStorage.getItem(key)
- plan=old?JSON.parse(old):{rows:[],mark:{},source:'No saved review. Load FG or import your HTML review.'};draw()
+ plan=old?JSON.parse(old):{rows:[],mark:{},source:'No saved review. Refresh Plan + FG.'};draw()
  if(!plan.source.startsWith('Imported'))refresh()
  }
  function compareJobs(jobs,date){
@@ -400,9 +421,21 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('comparePlan').onclick=async()=>{
  const box=$('comparison'),id=++comparisonId
  if(day>today){box.textContent='Advance plan · Actual dispatch can be checked on '+day;return}
- if(!Object.values(plan.mark).some(m=>m.n>0)){box.textContent='No saved quantities for '+day+' in this browser.';return}
+ if(readJobs&&!Object.values(plan.mark).some(m=>m.n>0)){box.textContent='No saved quantities for '+day+' in this browser.';return}
  box.textContent='Reading Job Status dispatch records…'
  try{
+ if(!readJobs&&sql){
+ const records=await sql('dsp_plan_vs_actual',{p_from:day,p_to:day})
+ if(id!==comparisonId)return
+ const table=document.createElement('table')
+ const header=table.insertRow()
+ for(const h of ['Customer','Code','Item','SQL plan','Invoice','Plan − Invoice'])header.insertCell().textContent=h
+ for(const g of records||[])for(const i of g.items||[]){
+ const row=table.insertRow()
+ for(const v of [g.customer,i.code,i.name,i.plan??'—',i.actual??'Check',i.actual==null?'—':Number(i.plan||0)-i.actual])row.insertCell().textContent=v
+ }
+ box.replaceChildren(day+' · Shared SQL plan vs invoices · '+(table.rows.length-1)+' lines',table);return
+ }
  const data=await readJobs()
  if(id!==comparisonId)return
  if(!Array.isArray(data?.jobs))throw Error('Job Status unavailable')
@@ -414,6 +447,78 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  box.replaceChildren(day+' · '+(plan.approved?'FG confirmed':'Draft')+' · Plan '+rows.reduce((a,r)=>a+r[2],0)+' · Matched invoice qty '+rows.reduce((a,r)=>a+(Number(r[3])||0),0)+' · Check '+rows.filter(r=>r[3]==='Check').length+' items. Job Status only (45-day request). Same customer, code and date. Repeated invoice numbers counted once per item. Check missing or split invoices in ERP.',table)
  }catch(e){if(id===comparisonId)box.textContent='Cannot check invoices · '+e.message}
  }
+ function packDay(){
+ const out=Object.create(null)
+ for(const x of plan.rows){
+ const n=plan.mark[x[5]]?.n
+ if(!n)continue
+ const [customer,name,code]=x
+ if(!Number.isSafeInteger(n)||n<1||!code||/^(no code|nil|na|n\/a|-|__proto__|constructor|prototype)$/i.test(code)||customer==='Check customer')throw Error('Check item code and quantity for '+name)
+ const group=out[customer]??={items:Object.create(null),meta:Object.create(null),trucks:[]}
+ if(group.items[code])throw Error('Duplicate '+code)
+ group.items[code]=n
+ group.meta[code]={customer,code,name,jc:jobCards(x),source:'dispatch-portal'}
+ }
+ return out
+ }
+ function unpackDay(data){
+ if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Unexpected day plan')
+ const rows=[]
+ for(const [customer,g] of Object.entries(data)){
+ if(!g?.items||Array.isArray(g.items))throw Error('Unknown plan format')
+ for(const [code,n] of Object.entries(g.items)){
+ if(!Number.isSafeInteger(+n)||+n<=0)throw Error('Check SQL quantity')
+ rows.push([customer,code,+n,g.meta?.[code]?.name||code,g.meta?.[code]?.jc||''])
+ }
+ }
+ return rows.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))
+ }
+ async function shared(write){
+ const date=day,rev=editNo,msg=$('sqlMessage')
+ const current=()=>day===date&&rev===editNo&&host.isConnected
+ const read=async()=>{const d=(await sql('dsp_dayplan_get',{p_date:date}))??{};unpackDay(d);return d}
+ $('saveSQL').disabled=$('loadSQL').disabled=true
+ try{
+ msg.textContent='Checking SQL plan for '+date
+ const old=await read(),list=unpackDay(old),base=JSON.stringify(old)
+ if(!current())return
+ if(!write){
+ if(!list.length){msg.textContent='No shared plan for '+date+'. Local draft unchanged.';return}
+ if((Object.keys(plan.mark).length||printRows().length)&&!confirm('Open '+list.length+' SQL items for '+date+' and replace this local draft, including local FG checks?')){msg.textContent='Local draft retained.';return}
+ const next={...plan,rows:[...plan.rows],card:{},mark:{},printFlags:{},approved:''}
+ for(const [customer,code,n,name,jc] of list){
+ const x=suggestions({jobs:[{customer,code,model:name}]})[0]
+ if(next.mark[x[5]])throw Error('Duplicate item. Check customer names.')
+ if(!next.rows.some(r=>r[5]===x[5]))next.rows.push(x)
+ next.mark[x[5]]={n,v:null,r:'',physical:'Not checked'}
+ if(jc&&jc!=='—')next.card[x[5]]=String(jc).replace(/ \(latest\)$/,'')
+ }
+ const before=plan;plan=next
+ if(!save()){plan=before;return}
+ sqlBase=base;switchPlan(true);msg.textContent='Opened SQL · '+date+' · '+list.length+' items';return
+ }
+ if(root.querySelector('#grid input:invalid'))throw Error('Check quantities first.')
+ const out=packDay(),entries=unpackDay(out)
+ if(!entries.length)throw Error('Enter plan quantities first. Clearing a draft does not delete SQL data.')
+ if((list.length||sqlBase!==null)&&base!==sqlBase)throw Error('Shared plan exists or changed. Open SQL plan before editing.')
+ if(list.some(([c,k])=>old[c].meta?.[k]?.source!=='dispatch-portal'))throw Error('Existing Vehicle Planner plan protected. Edit it in Vehicle Planner.')
+ if(!confirm('Save '+entries.length+' items including filtered rows for '+date+' to the shared SQL day plan? '+(list.length?'This replaces the shared plan for this date.':''))){msg.textContent='Draft only.';return}
+ msg.textContent='Calculating vehicles…'
+ await suggestLoads(true,out)
+ if(!current())return
+ if(JSON.stringify(await read())!==base)throw Error('Shared plan changed. Reopen before saving.')
+ if(!current())return
+ await sql('dsp_dayplan_save',{p_date:date,p_day:out})
+ const saved=await read()
+ if(!current())return
+ if(JSON.stringify(unpackDay(saved))!==JSON.stringify(entries))throw Error('SQL verification failed. Check the shared plan before retrying.')
+ sqlBase=JSON.stringify(saved)
+ msg.textContent='SQL saved and checked · '+date+' · '+entries.length+' items'+(Object.values(out).some(g=>!g.trucks.length)?' · Check missing vehicles.':'')
+ }catch(e){if(current())msg.textContent=e.message}
+ finally{$('saveSQL').disabled=$('loadSQL').disabled=false}
+ }
+ $('saveSQL').onclick=()=>shared(true)
+ $('loadSQL').onclick=()=>shared(false)
  function switchPlan(mine){
  verify=false;$('customer').value=$('item').value='';$('scope').value=mine?'mine':'';draw()
  }
@@ -444,12 +549,6 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('calendar').onchange=()=>{if(!$('calendar').value){$('calendar').value=day;return}
  if($('calendar').value!==day){$('day').value=$('calendar').value;openDay()}}
  $('day').onchange=openDay;$('load').onclick=refresh
- $('file').onchange=async e=>{
- const f=e.target.files[0];if(!f)return
- const id=++version;$('load').disabled=false
- try{const rows=parseReview(await f.text());if(id===version)replace(rows,'Imported snapshot · '+f.name+' · verify date and stock before confirmation.')}catch(err){alert(err.message)}
- e.target.value=''
- }
  $('customer').oninput=$('item').oninput=filter
  $('clear').onclick=()=>{$('scope').value=$('planDate').value='';$('customer').value=$('item').value='';filter()}
  $('approve').onclick=()=>{
@@ -513,6 +612,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
   host.after(view);host.style.display="none"
   close.onclick=()=>{view.remove();host.style.display=""}
   previous(panel,owner,fetchRows,close.onclick,fetchDay,fetchProduction)
+  panel.shadowRoot?.querySelector('#file')?.closest('label')?.remove()
  }
  openDay()
 }
