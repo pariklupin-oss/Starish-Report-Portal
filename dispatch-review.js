@@ -45,6 +45,51 @@ export async function batches(fetchRows,day,progress,current){
  return {jobs,old:[...old.values()],fg_last:latest,days:offset}
 }
 // Stock suggestions only. Production planning never adds to current FG.
+function productionPlans(records,day,fg){
+ if(!Array.isArray(records)||!records.some(r=>r?.data?.['WO No']))throw Error('Production App unavailable')
+ const clean=v=>String(v??'').trim(),upper=v=>clean(v).toUpperCase()
+ const dateOf=v=>{
+  let m=clean(v).match(/^(\d{1,4})[-/.](\d{1,2})[-/.](\d{1,4})/)
+  if(!m)return ''
+  let [a,b,c]=m.slice(1);if(a.length<4)[a,c]=[c,a]
+  const iso=[a.length===2?'20'+a:a,b.padStart(2,'0'),c.padStart(2,'0')].join('-')
+  return Number.isFinite(Date.parse(iso))&&new Date(iso).toISOString().slice(0,10)===iso?iso:''
+ }
+ const start=new Date(Date.parse(day)-29*86400000).toISOString().slice(0,10)
+ const byWO=new Map(),groups=new Map()
+ for(const j of fg.jobs||[]){
+  const w=upper(j.wo);if(!w)continue
+  if(!byWO.has(w))byWO.set(w,[])
+  byWO.get(w).push(j)
+ }
+ for(const rec of records){
+  const d=rec?.data||{},wo=upper(d['WO No']),jc=clean(d['JC No']),code=upper(d['Item Code']),model=clean(d['Model Name'])
+  if(!wo&&!jc)continue
+  const key=JSON.stringify([wo,jc,code,code?null:model.toUpperCase()])
+  const board=/BOARDLINE|CORRUGAT/i.test(d['Process Name']||d['Machine Name']||'')
+  const date=dateOf(d['Plan Date'])||dateOf(d.Date)
+  const rank=(board?8:0)+(date?4:0)+(d['Plan Qty']?2:0)+(d.Customer?1:0)
+  let j=groups.get(key)
+  if(!j||rank>j.rank)groups.set(key,{wo,jc,code,model,rank,date,customer:clean(d.Customer),plan:Number(clean(d['Plan Qty']).replace(/,/g,'')),actual:dateOf(d['Production Date'])||j?.actual})
+  else if(!j.actual&&board)j.actual=dateOf(d['Production Date'])
+ }
+ const used=new Set(),jobs=[]
+ for(const j of groups.values()){
+  const refs=(byWO.get(j.wo)||[]).filter(x=>!j.code||!x.code||upper(x.code)===j.code)
+  const ref=refs.find(x=>upper(x.model)===upper(j.model))||(refs.length===1?refs[0]:null)
+  const planned=j.date||dateOf(ref?.date),date=planned||j.actual
+  if(date&&(date<start||date>day))continue
+  if(!date&&!ref){
+   const m=j.wo.match(/^(\d\d)\d\d\/(\d\d)\//)
+   if(!m)continue
+   const month=String(2000+Number(m[1])+(Number(m[2])<4?1:0))+'-'+m[2]
+   if(month<start.slice(0,7)||month>day.slice(0,7))continue
+  }
+  if(ref)used.add(ref)
+  jobs.push({wo:j.wo,jc:j.jc||ref?.jc,customer:ref?.customer||j.customer,model:j.model||ref?.model,code:j.code||ref?.code,plan:j.plan||ref?.plan,date,fg_now:ref?.fg_now,origin:planned?'App':date?'App · production date':'App · date missing'})
+ }
+ return {...fg,jobs:[...jobs,...(fg.jobs||[]).filter(x=>!used.has(x))],appCount:jobs.length}
+}
 export function suggestions(d){
  const map=new Map(),seen=new Set()
  for(const [list,old] of [[d.jobs||[],false],[d.old||[],true]])for(const x of list){
@@ -60,7 +105,7 @@ export function suggestions(d){
    const key=JSON.stringify([id,wo,jc,date,name,x.plan])
    if(!seen.has(key)){
     seen.add(key)
-    r[6].push({date,jc,wo,qty:Number(x.plan)||0,name})
+    r[6].push({date,jc,wo,qty:Number(x.plan)||0,name,origin:x.origin||"Plan vs FG"})
    }
    if(x.fg_now!=null&&x.fg_now!==''&&Number.isFinite(qty)){r[3]=Math.max(0,qty);r[7]=true}
   }else if(!r[7]){r[3]=qty;r[7]=true}
@@ -68,7 +113,7 @@ export function suggestions(d){
  return [...map.values()].sort((a,b)=>a[0].localeCompare(b[0])||a[2].localeCompare(b[2]))
 }
 function planLabel(x){
- return (x[6]||[]).map(p=>[p.date,p.jc?'JC '+p.jc:'',p.wo,'Plan '+(p.qty||'—'),p.name!==x[1]?p.name:''].filter(Boolean).join(' · ')).join(' | ')
+ return (x[6]||[]).map(p=>[p.origin,p.date,p.jc?'JC '+p.jc:'',p.wo,'Plan '+(p.qty||'—'),p.name!==x[1]?p.name:''].filter(Boolean).join(' · ')).join(' | ')
 }
 function itemLabel(x){
  return x[2]+' · '+x[1]+(x[6]?.length?' | '+planLabel(x):'')+(x[3]>0?'':' | Verify FG before dispatch')
@@ -87,7 +132,7 @@ export function match(x,c,i){
  return (customer.includes(search)||customer===search.replace(/packages$/,''))&&
   (norm(x[2]+' '+x[1]+' '+planLabel(x)).includes(q)||(x[6]||[]).some(p=>norm(p.wo).includes(q)||p.jc===q)||String(x[5])===i)
 }
-export function mount(host,owner,fetchRows,back,fetchDay){
+export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  const root=host.attachShadow({mode:'open'}),$=id=>root.getElementById(id)
  const today=new Date(Date.now()+19800000).toISOString().slice(0,10)
  root.innerHTML=`<style>
@@ -102,7 +147,7 @@ export function mount(host,owner,fetchRows,back,fetchDay){
  <label>Dispatch date <input type="date" id="day" value="${today}"></label>
  <button id="load">Refresh Plan + FG</button><label>Import review <input type="file" id="file" accept=".html"></label>
  <div id="source"></div>
- <label>Show <select id="scope"><option value="">All plans + FG</option><option value="plan">Production plans</option><option value="stock">Positive FG</option><option value="old">FG without plan</option><option value="check">Plan awaiting FG</option></select></label>
+ <label>Show <select id="scope"><option value="">All plans + FG</option><option value="app">Production App only</option><option value="plan">Production plans</option><option value="stock">Positive FG</option><option value="old">FG without plan</option><option value="check">Plan awaiting FG</option></select></label>
  <label>Plan date <select id="planDate"><option value="">All dates</option></select></label>
  <small>Plan qty is separate from FG. Tick planned items for review. Verify stock before release.</small><br>
  <label>Customer <input type="search" id="customer" list="names" placeholder="Customer name"></label><datalist id="names"></datalist>
@@ -170,7 +215,7 @@ export function mount(host,owner,fetchRows,back,fetchDay){
  function filter(){
  const c=$('customer').value.trim().toLowerCase(),i=$('item').value.trim().toLowerCase()
  shown=[];plan.rows.forEach((x,j)=>{const scope=$('scope').value,date=$('planDate').value,has=!!x[6]?.length
- const ok=match(x,c,i)&&(!date||x[6]?.some(p=>p.date===date))&&(!scope||(scope==='plan'&&has)||(scope==='old'&&!has&&x[3]>0)||(scope==='stock'&&x[3]>0)||(scope==='check'&&has&&!x[3]));$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals();if(lines.length)displayInvoices()
+ const ok=match(x,c,i)&&(!date||x[6]?.some(p=>p.date===date))&&(!scope||(scope==='app'&&x[6]?.some(p=>p.origin?.startsWith('App')&&(!date||p.date===date)))||(scope==='plan'&&has)||(scope==='old'&&!has&&x[3]>0)||(scope==='stock'&&x[3]>0)||(scope==='check'&&has&&!x[3]));$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals();if(lines.length)displayInvoices()
  }
  function ref(x){return Number.isInteger(x[5])?x[5]:plan.rows.indexOf(x)+1}
  function draw(){
@@ -207,11 +252,24 @@ export function mount(host,owner,fetchRows,back,fetchDay){
  }
  async function refresh(){
  const id=++version;$('load').disabled=true
- try{const d=await batches(fetchRows,day,(count,from,to)=>{$('source').textContent='Loading FG · '+count+'/30 days checked · '+from+' to '+to},()=>id===version&&host.isConnected);if(id!==version||!host.isConnected)return
+ try{let d=await batches(fetchRows,day,(count,from,to)=>{$('source').textContent='Loading FG · '+count+'/30 days checked · '+from+' to '+to},()=>id===version&&host.isConnected).catch(err=>{if(!fetchProduction||plan.rows.length)throw err;return {jobs:[],old:[],days:0}});if(id!==version||!host.isConnected)return
+ let status='Plan vs FG only. '
+ if(fetchProduction){
+  $('source').textContent='Checking Production App job cards…'
+  try{
+   d=productionPlans(await fetchProduction(),day,d)
+   status='Production App · '+d.appCount+' job cards + Plan vs FG. '
+  }catch{
+   if(id!==version||!host.isConnected)return
+   if(plan.rows.length){$('source').textContent='Production App unavailable. Saved list retained. Retry Refresh Plan + FG.';return}
+   status='Production App unavailable. Plan vs FG only. Retry refresh. '
+  }
+  if(id!==version||!host.isConnected)return
+ }
  const rows=suggestions(d);$('source').textContent=plan.source
  if(!rows.length){$('source').textContent='No plans or FG returned for '+d.days+' days. '+plan.source;return}
  if(d.days<30&&plan.rows.length){$('source').textContent='FG timed out after '+d.days+' days. Saved review retained. '+plan.source;return}
- replace(rows,(d.days<30?'Timeout · partial results. ':'')+'Production plans · '+d.days+' days ending '+day+' + old FG. Includes zero-FG plans. Coverage depends on the Plan vs FG feed. Latest FG entry '+(d.fg_last||'unknown')+'. Checked '+new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST.')
+ replace(rows,status+(!d.days?'FG unavailable · verify before dispatch. ':d.days<30?'Partial FG results. ':'')+'Production window · 30 days ending '+day+' + old FG. Includes zero-FG plans. Plan qty is not added to stock. Latest FG entry '+(d.fg_last||'unknown')+'. Checked '+new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST.')
  }catch(e){if(id===version)$('source').textContent='Refresh failed. '+e.message+' · '+plan.source}
  finally{if(id===version)$('load').disabled=false}
  }
@@ -222,7 +280,7 @@ export function mount(host,owner,fetchRows,back,fetchDay){
  key='starish.dispatch.v1:'+owner+':'+day
  const old=localStorage.getItem(key)
  plan=old?JSON.parse(old):{rows:[],mark:{},source:'No saved review. Load FG or import your HTML review.'};draw()
- if((!old&&day===today)||(old&&!plan.approved&&!Object.keys(plan.mark).length&&!printRows().length&&day===today&&!plan.rows.some(x=>x[6])&&plan.source.includes('Plan vs FG')))refresh()
+ if((!old&&day===today)||(old&&!plan.approved&&!Object.keys(plan.mark).length&&!printRows().length&&day===today&&!plan.source.includes('Production App ·')&&!plan.source.startsWith('Imported')))refresh()
  }
  $('scope').onchange=$('planDate').onchange=filter
  $('day').onchange=openDay;$('load').onclick=refresh
