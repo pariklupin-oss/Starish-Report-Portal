@@ -131,7 +131,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  <details ${typeof fetchDay==="function"?"open":"hidden"} style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
 <label>Verified FG closing <input type="date" id="closing"></label><button id="invoices">Check invoices</button>
 <small>From the day after verified closing through dispatch date. Item totals across customers. Freight excluded. Verify cancellations and returns. No stock deduction.</small>
-<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Ref</th><th>Customer</th><th>Item</th><th>Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th>Remarks</th></tr></thead><tbody id="rows"></tbody></table></div>`
+<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th>Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th>Remarks</th></tr></thead><tbody id="rows"></tbody></table></div>`
  let plan,version=0,key,shown=[],day,verify=false
  $('back').onclick=back
  function save(){try{localStorage.setItem(key,JSON.stringify({...plan,rows:plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]||plan.source.startsWith('Imported')).map(x=>plan.source.startsWith('Imported')?x:[...x.slice(0,3),0,0,x[5],[],false])}))}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
@@ -199,7 +199,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  shown=[];plan.rows.forEach((x,j)=>{const scope=$('scope').value,date=$('planDate').value,has=!!x[6]?.length
  const ok=(!verify||plan.mark[x[5]]?.n>0)&&match(x,c,i)&&(!date||x[6]?.some(p=>p.date===date))&&(!scope||(scope==='app'&&x[6]?.some(p=>p.origin?.startsWith('App')&&(!date||p.date===date)))||(scope==='plan'&&has)||(scope==='old'&&!has&&x[3]>0)||(scope==='stock'&&x[3]>0)||(scope==='check'&&has&&!x[3]));$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals();if(lines.length)displayInvoices()
  }
- function ref(x){return Number.isInteger(x[5])?x[5]:plan.rows.indexOf(x)+1}
+ function jobCards(x){return [...new Set((x[6]||[]).map(p=>String(p.jc??'').trim()).filter(v=>v&&v!=='0'&&v!=='-'))].join(', ')||'—'}
  function draw(){
  $('verify').textContent=verify?'Back to planning':'FG verification'
  $('guide').textContent=verify?'Enter stock available for this plan. Zero means none available. Blank means not checked.':'Enter Plan Qty to select an item, even if FG is zero. Tick a blank row for handwritten planning.'
@@ -229,7 +229,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  const gap=document.createElement('span')
  function update(){gap.textContent=v.value===''?'Pending':String(Number(n.value)-Number(v.value))}
  update()
- for(const value of [tick,ref(x),c,item,n,...(verify?[v,gap,physical]:[]),r])tr.insertCell().append(value)
+ for(const value of [tick,jobCards(x),c,item,n,...(verify?[v,gap,physical]:[]),r])tr.insertCell().append(value)
  function remember(){plan.printFlags??={};plan.printFlags[id]=tick.checked}
  tick.onchange=()=>{remember();save();totals()}
  function edit(e){
@@ -325,8 +325,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  if(bad)return alert('Verify FG quantity for '+bad[2]+' first.')
  if(confirm('Confirm FG verification for '+selected.length+' items (including any shortages) across all filters for '+day+'?')){plan.approved=new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'});save();totals()}
  }
- const values=x=>{const d=plan.mark[x[5]];return [ref(x),x[0],x[2]+' · '+x[1]+' '+(x[6]||[]).map(p=>'JC '+p.jc+' '+(p.progress||'Stage unknown')).join(' | '),d?.n||'',d?.v??'',d?.v==null?'':d.n-d.v,[d?.physical,d?.r].filter(Boolean).join(' · ')]}
- const cols=['Ref','Customer','Item','Plan Qty','FG verified','Gap','Physical check / notes']
+ const values=x=>{const d=plan.mark[x[5]];return [jobCards(x),x[0],x[2]+' · '+x[1]+' '+(x[6]||[]).map(p=>(p.jc?'JC '+p.jc+' ':'')+(p.progress||'Stage unknown')).join(' | '),d?.n||'',d?.v??'',d?.v==null?'':d.n-d.v,[d?.physical,d?.r].filter(Boolean).join(' · ')]}
+ const cols=['Job Card No','Customer','Item','Plan Qty','FG verified','Gap','Physical check / notes']
  $('pdf').onclick=()=>{
  const chosen=printRows()
  if(!chosen.length)return
@@ -375,7 +375,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
 export function dispatchPDF(day,cols,rows,stamp){
  const canvas=document.createElement('canvas');canvas.width=2526;canvas.height=1785
  const ctx=canvas.getContext('2d');ctx.scale(3,3)
- const navy='#15354a',green='#086a62',edges=[26,67,194,425,490,568,625,816]
+ const navy='#15354a',green='#086a62',edges=[26,103,223,425,490,568,625,816]
  function font(size,bold=false){ctx.font=(bold?'bold ':'')+size+'px Arial, sans-serif'}
  function label(s,x,y,color=navy){ctx.fillStyle=color;ctx.fillText(String(s),x,y)}
  function wrap(value,width){
