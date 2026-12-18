@@ -198,10 +198,11 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!d?.n)return []
  return d.parts||[[0,d.n]]
  }
- function assigned(rows){
+ function assigned(rows,draft=false){
  return rows.flatMap(x=>{
  const parts=partsOf(x)
  if(!parts.length)return [{x,qty:'',v:0}]
+ if(draft&&!validSplit(parts,plan.mark[x[5]].n))return [{x,qty:plan.mark[x[5]].n,v:0}]
  if(!validSplit(parts,plan.mark[x[5]].n))throw Error('Check vehicle quantities · '+x[1])
  return parts.map(([v,qty])=>({x,qty,v,key:x[0]+' · V'+v}))
  }).sort((a,b)=>a.x[0].localeCompare(b.x[0])||a.v-b.v)
@@ -264,8 +265,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  async function suggestLoads(exporting,payload){
  const groups=new Map(),names=new Map(),routing=new Map()
  const selected=payload?plan.rows.filter(r=>plan.mark[r[5]]?.n>0):printRows()
- for(const {x,qty,v,key} of assigned(selected)){
- if(exporting&&!qty)continue
+ for(const {x,qty,v,key} of assigned(selected,exporting&&!payload)){
+ if(exporting&&(!qty||!v))continue
  if(!qty||root.querySelector('#grid input:invalid'))return alert('Enter a valid plan qty for every selected item.')
  const code=String(x[2]||'').trim().toUpperCase()
  if(!groups.has(key)){groups.set(key,new Map());names.set(key,new Map());routing.set(key,{customer:x[0],v})}
@@ -279,7 +280,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  try{
  const ready=new Promise((resolve,reject)=>{frame.onload=resolve;frame.onerror=reject})
  frame.src='./vehicle.html?suggestOnly=1&v=7';root.append(frame)
- const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups,names,payload,routing)),new Promise((_,reject)=>setTimeout(reject,90000))])
+ const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups,names,payload,routing)),new Promise((_,reject)=>setTimeout(reject,exporting&&!payload?6000:90000))])
  if(id===request)result.textContent=['Estimated per vehicle group · Verify dimensions and rated payload before loading.',...rows].join('\n')
  return new Map([...groups.keys()].map((c,i)=>[c,rows[i].slice(String(c).length+3)]))
  }catch{if(id===request)result.textContent='Suggestions unavailable. Open Vehicle Planner or retry.';return new Map()}
@@ -289,14 +290,15 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const broken=plan.rows.some(x=>plan.mark[x[5]]?.n>0&&!validSplit(partsOf(x),plan.mark[x[5]].n))
  const selected=printRows(),count=selected.length
  const pending=verify?[]:selected.filter(x=>plan.mark[x[5]]?.n>0&&!validSplit(partsOf(x),plan.mark[x[5]].n))
- const blocked=!count||pending.length>0||!!root.querySelector('#grid input:invalid')
- $('suggest').disabled=verify?broken:blocked;$('saveSQL').disabled=broken
+ const blocked=!count||!!root.querySelector('#grid input:invalid')
+ $('suggest').disabled=verify?broken:blocked||pending.length>0;$('saveSQL').disabled=broken
  $('approve').disabled=broken
  const marks=Object.values(plan.mark).filter(d=>d.n>0)
  $('print').textContent='Print selected ('+count+')'
- $('print').disabled=$('pdf').disabled=$('csv').disabled=blocked
+ $('print').disabled=$('pdf').disabled=blocked
+ $('csv').disabled=blocked||pending.length>0
  const checked=marks.filter(d=>d.v!=null)
- $('tot').textContent=(pending.length?'Print / PDF: choose vehicle or fix split for '+pending.length+' selected item(s) or untick them: '+pending.slice(0,3).map(x=>x[0]+' '+x[1]).join(', ')+'. ':broken?'Save to SQL requires vehicle assignments for all planned items. ':'')+shown.length+' shown · '+marks.length+' planned · Plan Qty '+marks.reduce((n,d)=>n+d.n,0)+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
+ $('tot').textContent=(pending.length?pending.length+' selected items will print as Vehicle pending with full plan qty. Complete vehicle splits before saving to SQL. ':broken?'Save to SQL requires vehicle assignments for all planned items. ':'')+shown.length+' shown · '+marks.length+' planned · Plan Qty '+marks.reduce((n,d)=>n+d.n,0)+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
  $('approve').hidden=!verify
  $('pdf').textContent=verify?'FG PDF':'PDF · Vehicle column'
  $('vehicles').hidden=verify;request++;result.textContent='';$('csv').textContent=verify?'FG CSV':'Plan CSV'
@@ -694,7 +696,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  return splitLines(chosen,loads)
  }
  function splitLines(chosen,loads){
- return assigned(chosen).map(({x,v,key,qty})=>[...values(x).slice(0,3),qty,v?'V'+v:'—',loads?.get(key)||(qty?'Check in Vehicle Planner':'—')])
+ return assigned(chosen,true).map(({x,v,key,qty})=>[...values(x).slice(0,3),qty,v?'V'+v:qty?'Pending':'—',v?(loads?.get(key)||'Check in Vehicle Planner'):qty?'Vehicle pending':'—'])
  }
  $('pdf').onclick=async()=>{
  const cols=verify?headers():['Customer Name','Item Name','Job Card No','Load Qty','Group','Suggested Vehicle'],chosen=printRows()
