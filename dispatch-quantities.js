@@ -380,12 +380,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  const snapshot=JSON.stringify([day,rows])
  const loads=await suggestLoads(true)
  if(verify||snapshot!==JSON.stringify([day,printRows().map(values)]))return null
- const seen=new Set()
- for(const row of rows){
- const c=row[0]
- row.push(!row[3]?'—':seen.has(c)?'Included above':loads.get(c)||'Check in Vehicle Planner')
- if(row[3])seen.add(c)
- }
+ for(const row of rows)row.push(loads.get(row[0])||(row[3]?'Check in Vehicle Planner':'—'))
  return rows
  }
  $('pdf').onclick=async()=>{
@@ -407,7 +402,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
  const style=doc.createElement('style');style.textContent='td:first-child{white-space:pre-line}td:nth-child(5){font-weight:bold;color:#086a62}@page{size:A4 landscape;margin:10mm}body{font:10pt Arial;color:#14334a}table{width:100%;border-collapse:collapse}td,th{padding:5px;border:1px solid #9aafb9;height:9mm}td:nth-child(7){width:19%}tr{break-inside:avoid}th{background:#eef5f5}'
  doc.head.append(style)
  const title=doc.createElement('h2');title.textContent='STARISH  /  '+(verify?'FG verification':'Dispatch plan')+'  ·  '+day+'  /  '+chosen.length+' lines'
- const table=doc.createElement('table');doc.body.append(title,verify?'FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.':'',table)
+ const table=doc.createElement('table');doc.body.append(title,verify?'FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.':'Vehicle and weight are customer totals repeated on each item. Count each load once.',table)
  const hr=table.createTHead().insertRow();for(const col of cols){const th=doc.createElement('th');th.textContent=col;hr.append(th)}
  const body=table.createTBody()
  for(const row of data){const tr=body.insertRow();row.forEach((v,i)=>tr.insertCell().textContent=v)}
@@ -470,7 +465,7 @@ export function dispatchPDF(day,cols,rows,stamp){
  font(10,true);label('STARISH   /   DISPATCH PLANNING',26,24,green);label('PAGE '+(i+1)+' / '+pages.length,741,24)
  font(18,true);label((dispatch?'Dispatch plan  |  ':'FG verification  |  ')+day,26,47)
  font(10,true);label(rows.length+' selected   |   Plan qty '+rows.reduce((a,r)=>a+Number(r[3]),0).toLocaleString('en-IN'),570,47)
- font(9);if(dispatch)label('One estimate per customer. Verify size and rated payload before loading.',26,65)
+ font(9);if(dispatch)label('Vehicle and weight repeat for each customer. Count each load once. Verify payload.',26,65)
  else label('FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.',26,65)
  label(stamp,570,65,green)
  ctx.fillStyle=navy;ctx.fillRect(26,76,790,24);font(9,true)
