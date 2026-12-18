@@ -1,0 +1,431 @@
+import {batches,parseReview,invoiceLines,mount as previous} from './dispatch-review.js?v=3'
+function progressOf(entries){
+ const stages=new Map(),seen=new Set(),num=x=>Number(String(x||0).replace(/,/g,''))||0
+ for(const rec of entries){
+  if(rec.row_id&&seen.has(rec.row_id))continue
+  if(rec.row_id)seen.add(rec.row_id)
+  const d=rec.data,p=String(d['Process Name']||d['Machine Name']||'').trim()
+  if(!p||/strap|bundl|oqc|quality|outwar/i.test(p))continue
+  const seq=num(d['Route Sequence'])||(/boardline|corrugat/i.test(p)?1:/print/i.test(p)?2:3)
+  const key=seq+'|'+p.toUpperCase(),s=stages.get(key)||{seq,p,out:0,input:0,target:0,done:true,partial:false,saved:false,waiting:false}
+  const out=num(d['Production Qty'])
+  const saved=out>0||num(d['Rej Qty'])>0
+  s.saved ||= saved
+  s.waiting ||= !saved
+  s.partial ||= /^partial$/i.test(d['ERP Status']||'')
+  s.out+=out;s.input+=num(d['Input Qty'])||out+num(d['Rej Qty'])
+  s.target=Math.max(s.target,num(d['Plan Qty']))
+  s.done=s.done&&/^(closed|completed|finished)$/i.test(d['Process Status']||d['ERP Status']||'')
+  stages.set(key,s)
+ }
+ let prev,parts=[]
+ for(const s of [...stages.values()].sort((a,b)=>a.seq-b.seq)){
+  const balance=s.done?0:Math.max(0,prev?prev.out-s.input:s.target-s.out)
+  const state=!s.saved?'Entry pending':s.partial||s.waiting?'Partial / check balance':'Entry saved'
+  parts.push(s.p+' — '+state+' · Qty '+s.out.toLocaleString('en-IN')+(balance?' · Estimated balance '+balance.toLocaleString('en-IN'):'') )
+  prev=s
+ }
+ 
+ return parts.join(' → ')||'Stage data unavailable'
+}
+function productionPlans(records,day,fg){
+ if(!Array.isArray(records)||!records.some(r=>r?.data?.['WO No']))throw Error('Production App unavailable')
+ const clean=v=>String(v??'').trim(),upper=v=>clean(v).toUpperCase()
+ const dateOf=v=>{
+  let m=clean(v).match(/^(\d{1,4})[-/.](\d{1,2})[-/.](\d{1,4})/)
+  if(!m)return ''
+  let [a,b,c]=m.slice(1);if(a.length<4)[a,c]=[c,a]
+  const iso=[a.length===2?'20'+a:a,b.padStart(2,'0'),c.padStart(2,'0')].join('-')
+  return Number.isFinite(Date.parse(iso))&&new Date(iso).toISOString().slice(0,10)===iso?iso:''
+ }
+ const start=new Date(Date.parse(day)-29*86400000).toISOString().slice(0,10)
+ const byWO=new Map(),groups=new Map()
+ for(const j of fg.jobs||[]){
+  const w=upper(j.wo);if(!w)continue
+  if(!byWO.has(w))byWO.set(w,[])
+  byWO.get(w).push(j)
+ }
+ const lots=new Map()
+ for(const rec of records){
+  const d=rec?.data||{},wo=upper(d['WO No']),jc=clean(d['JC No']),code=upper(d['Item Code']),model=clean(d['Model Name'])
+  if(!wo&&!jc)continue
+  const key=JSON.stringify([wo,jc,code,code?null:model.toUpperCase()])
+  const board=/BOARDLINE|CORRUGAT/i.test(d['Process Name']||d['Machine Name']||'')
+  if(!lots.has(key))lots.set(key,[]);lots.get(key).push(rec)
+  const date=dateOf(d['Plan Date'])||dateOf(d.Date)
+  const rank=(board?8:0)+(date?4:0)+(d['Plan Qty']?2:0)+(d.Customer?1:0)
+  let j=groups.get(key)
+  if(!j||rank>j.rank)groups.set(key,{wo,jc,code,model,rank,date,customer:clean(d.Customer),plan:Number(clean(d['Plan Qty']).replace(/,/g,'')),actual:dateOf(d['Production Date'])||j?.actual})
+  else if(!j.actual&&board)j.actual=dateOf(d['Production Date'])
+ }
+ const used=new Set(),jobs=[]
+ for(const [lot,j] of groups){
+  const refs=(byWO.get(j.wo)||[]).filter(x=>!j.code||!x.code||upper(x.code)===j.code)
+  const ref=refs.find(x=>upper(x.model)===upper(j.model))||(refs.length===1?refs[0]:null)
+  const planned=j.date||dateOf(ref?.date),date=planned||j.actual
+  if(date&&(date<start||date>day))continue
+  if(!date&&!ref){
+   const m=j.wo.match(/^(\d\d)\d\d\/(\d\d)\//)
+   if(!m)continue
+   const month=String(2000+Number(m[1])+(Number(m[2])<4?1:0))+'-'+m[2]
+   if(month<start.slice(0,7)||month>day.slice(0,7))continue
+  }
+  if(ref)used.add(ref)
+  jobs.push({progress:progressOf(lots.get(lot)),wo:j.wo,jc:j.jc||ref?.jc,customer:ref?.customer||j.customer,model:j.model||ref?.model,code:j.code||ref?.code,plan:j.plan||ref?.plan,date,fg_now:ref?.fg_now,origin:planned?'App':date?'App · production date':'App · date missing'})
+ }
+ return {...fg,jobs:[...jobs,...(fg.jobs||[]).filter(x=>!used.has(x))],appCount:jobs.length}
+}
+export function suggestions(d){
+ const map=new Map(),seen=new Set()
+ for(const [list,old] of [[d.jobs||[],false],[d.old||[],true]])for(const x of list){
+  const customer=String(x.customer||'').trim(),code=String(x.code||'').trim().toUpperCase(),name=String(x.model||x.name||'').trim()
+  const qty=Number(old?x.stock:x.fg_now),wo=String(x.wo||'').trim(),jc=String(x.jc||'').trim(),date=String(x.date||'').slice(0,10)
+  if(old&&!(qty>0))continue
+  if(!customer&&!code&&!name&&!wo&&!jc)continue
+  const id=JSON.stringify([customer.toUpperCase().replace(/\s+/g,' '),code&&!/^(NIL|NA|N\/A|-)$/.test(code)?code:[code,name,wo||jc]])
+  let r=map.get(id)
+  if(!r){r=[customer||'Check customer',name,code||'No code',0,0,id,[],false];map.set(id,r)}
+  if(!r[1])r[1]=name
+  if(!old){
+   const key=JSON.stringify([id,wo,jc,date,name,x.plan])
+   if(!seen.has(key)){
+    seen.add(key)
+    r[6].push({progress:x.progress,date,jc,wo,qty:Number(x.plan)||0,name,origin:x.origin||"Plan vs FG"})
+   }
+   if(x.fg_now!=null&&x.fg_now!==''&&Number.isFinite(qty)){r[3]=Math.max(0,qty);r[7]=true}
+  }else if(!r[7]){r[3]=qty;r[7]=true}
+ }
+ return [...map.values()].sort((a,b)=>a[0].localeCompare(b[0])||a[2].localeCompare(b[2]))
+}
+function planLabel(x){
+ return (x[6]||[]).map(p=>[p.origin,p.date,p.jc?'JC '+p.jc:'',p.wo,'Plan '+(p.qty||'—'),p.name!==x[1]?p.name:''].filter(Boolean).join(' · ')).join(' | ')
+}
+export function match(x,c,i){
+ const norm=v=>String(v).toLowerCase().replace(/[\s.]*[×*x]\s*/g,'x').replace(/\s+/g,'')
+ const q=norm(i),customer=norm(x[0]),search=norm(c)
+ return (customer.includes(search)||customer===search.replace(/packages$/,''))&&
+  (norm(x[2]+' '+x[1]+' '+planLabel(x)).includes(q)||(x[6]||[]).some(p=>norm(p.wo).includes(q)||p.jc===q)||String(x[5])===i)
+}
+export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction){
+ const root=host.attachShadow({mode:'open'}),$=id=>root.getElementById(id)
+ const today=new Date(Date.now()+19800000).toISOString().slice(0,10)
+ root.innerHTML=`<style>
+ :host{display:block;color:#16354b;font:14px system-ui;background:white;padding:14px;border-radius:14px}
+ button,input,select{font:inherit;margin:3px;padding:9px;border:1px solid #bdcfd7;border-radius:7px;max-width:100%;background:white;color:#16354b}
+ button{cursor:pointer;background:#10675d;color:white;font-weight:600}button:disabled{opacity:.55}
+ #back,#clear{background:#edf3f7;color:#16354b}label{display:inline-block;font-weight:600}small{display:block;color:#496476;margin:5px}
+ table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:9px;border-bottom:1px solid #d8e4ea}tr:nth-child(even){background:#f2f8f7}th{background:#14334a;color:white;position:sticky;top:0}
+ #grid{overflow:auto;max-height:58vh}td input[type=number]{width:85px}#tot{font-size:16px;font-weight:bold;padding:12px 0}#source{background:#fff5df;padding:10px;margin:9px 0}h2{margin:0 0 12px}
+ #grid td{vertical-align:top}summary{cursor:pointer;color:#096b62;font-weight:600}#grid details{margin-top:5px;font-size:13px}#grid p{max-width:440px;margin:6px 0}#grid input:invalid{outline:2px solid #b74b22}#grid input[type=number]{background:#f3fbfa}#source{font-size:12px}#grid input[type=text]{width:135px}#grid small{display:block} </style>
+ <h2><button id="back">← Job Status</button> Dispatch Planning</h2><details id="difference" style="padding:12px;border:1px solid #b8d6cb;background:#f1faf6;margin-bottom:12px"></details>
+ <label>Dispatch date <input type="date" id="day" value="${today}"></label>
+ <button id="load">Refresh Plan + FG</button> <button id="verify">FG verification</button> <details><summary>More filters & import</summary><label>Import review <input type="file" id="file" accept=".html"></label>
+
+ <label>Show <select id="scope"><option value="">All plans + FG</option><option value="app">Production App only</option><option value="plan">Production plans</option><option value="stock">Positive FG</option><option value="old">FG without plan</option><option value="check">Plan awaiting FG</option></select></label>
+ <label>Plan date <select id="planDate"><option value="">All dates</option></select></label>
+ </details>
+ <label>Customer <input type="search" id="customer" list="names" placeholder="Customer name"></label><datalist id="names"></datalist>
+ <label>Item <input type="search" id="item" placeholder="JC, WO, code, size or name"></label>
+ <button id="clear">Clear filters</button><button id="print">Print selected</button><button id="pdf">Download PDF</button><button id="approve">Confirm verified plan</button><button id="csv">Plan CSV</button>
+ <p id="guide"></p><small>Saved in this browser by user and date. Print or share the PDF for FG checks. No stock or ERP update.</small><div id="source"></div>
+ <details ${typeof fetchDay==="function"?"open":"hidden"} style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
+<label>Verified FG closing <input type="date" id="closing"></label><button id="invoices">Check invoices</button>
+<small>From the day after verified closing through dispatch date. Item totals across customers. Freight excluded. Verify cancellations and returns. No stock deduction.</small>
+<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Ref</th><th>Customer</th><th>Item</th><th>Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th>Remarks</th></tr></thead><tbody id="rows"></tbody></table></div>`
+ let plan,version=0,key,shown=[],day,verify=false
+ $('back').onclick=back
+ function save(){try{localStorage.setItem(key,JSON.stringify({...plan,rows:plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]||plan.source.startsWith('Imported')).map(x=>plan.source.startsWith('Imported')?x:[...x.slice(0,3),0,0,x[5],[],false])}))}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
+ let invoiceVersion=0,lines=[]
+ function displayInvoices(){
+ const body=$('ilines');body.replaceChildren()
+ const query=$('item').value.trim().toLowerCase(),customer=$('customer').value.trim().toLowerCase()
+ let total=0,todayQty=0,review=0
+ for(const x of lines){
+ const matched=plan.rows.filter(y=>y[2].trim().toUpperCase()===x.code)
+ if(query&&!x.code.toLowerCase().includes(query)&&!matched.some(y=>match(y,'',query)))continue
+ if(customer&&!(x.customer||matched.map(y=>y[0]).join(' ')).toLowerCase().includes(customer))continue
+ const tr=body.insertRow()
+ if(x.ok){total+=x.qty;if(x.date===day)todayQty+=x.qty}else review++
+ const check=!x.ok?'Verify code / qty':!matched.length?'Outside FG list':matched.length>1?'Multiple FG rows':'Check lot'
+ for(const v of [x.date,x.code,x.inv||'—',x.customer||'—',String(x.qty),check])tr.insertCell().textContent=v
+ }
+ $('istatus').textContent='Filtered invoice qty '+total.toLocaleString('en-IN')+' · On dispatch date '+todayQty.toLocaleString('en-IN')+' · Excluded for review '+review+' · '+body.rows.length+' lines'
+ }
+ function resetInvoices(){
+ invoiceVersion++;lines=[];$('ilines').replaceChildren();$('istatus').textContent='';$('invoices').disabled=false
+ }
+ async function checkInvoices(){
+ resetInvoices()
+ const start=$('closing').value,stop=day<today?day:today
+ if(!start||start>=stop){$('istatus').textContent='Choose a verified closing before '+stop;return}
+ const count=(Date.parse(stop)-Date.parse(start))/86400000
+ if(count>31){$('istatus').textContent='Select a period of up to 31 days.';return}
+ const id=invoiceVersion,all=[]
+ $('invoices').disabled=true
+ try{
+ for(let i=1;i<=count;i++){
+ const date=new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)
+ $('istatus').textContent='Reading ERP invoices · '+date
+ const res=await fetchDay(date)
+ if(id!==invoiceVersion||!host.isConnected)return
+ all.push(...invoiceLines(res.inv,date,date))
+ }
+ lines=all;displayInvoices()
+ if(!lines.length)$('istatus').textContent='No invoice rows returned. Verify ERP sync before assuming zero.'
+ }catch(e){if(id===invoiceVersion)$('istatus').textContent='Invoice check incomplete · '+e.message}
+ finally{if(id===invoiceVersion)$('invoices').disabled=false}
+ }
+ $('invoices').onclick=checkInvoices
+ $('closing').onchange=()=>{resetInvoices();localStorage.setItem('starish.cutoff:'+owner+day,$('closing').value)}
+ function printRows(){return plan.rows.filter(x=>plan.printFlags?.[x[5]]??(plan.mark[x[5]]?.n>0))}
+ function totals(){
+ const count=root.querySelector('#grid input:invalid')?0:printRows().length,marks=Object.values(plan.mark).filter(d=>d.n>0)
+ $('print').textContent='Print selected ('+count+')'
+ $('print').disabled=$('pdf').disabled=$('csv').disabled=!count
+ const checked=marks.filter(d=>d.v!=null)
+ $('tot').textContent=shown.length+' shown · '+marks.length+' planned · Plan Qty '+marks.reduce((n,d)=>n+d.n,0)+' · FG checked '+checked.length+'/'+marks.length+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
+ $('approve').hidden=!verify
+ }
+
+
+
+
+
+
+
+
+ function filter(){
+ const c=$('customer').value.trim().toLowerCase(),i=$('item').value.trim().toLowerCase()
+ shown=[];plan.rows.forEach((x,j)=>{const scope=$('scope').value,date=$('planDate').value,has=!!x[6]?.length
+ const ok=(!verify||plan.mark[x[5]]?.n>0)&&match(x,c,i)&&(!date||x[6]?.some(p=>p.date===date))&&(!scope||(scope==='app'&&x[6]?.some(p=>p.origin?.startsWith('App')&&(!date||p.date===date)))||(scope==='plan'&&has)||(scope==='old'&&!has&&x[3]>0)||(scope==='stock'&&x[3]>0)||(scope==='check'&&has&&!x[3]));$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals();if(lines.length)displayInvoices()
+ }
+ function ref(x){return Number.isInteger(x[5])?x[5]:plan.rows.indexOf(x)+1}
+ function draw(){
+ $('verify').textContent=verify?'Back to planning':'FG verification'
+ $('guide').textContent=verify?'Enter stock available for this plan. Zero means none available. Blank means not checked.':'Enter Plan Qty to select an item, even if FG is zero. Tick a blank row for handwritten planning.'
+ root.querySelectorAll('.fgcheck').forEach(el=>el.hidden=!verify)
+ $('source').textContent=plan.source
+ const dates=[...new Set(plan.rows.flatMap(x=>(x[6]||[]).map(p=>p.date).filter(Boolean)))].sort().reverse()
+ $('planDate').replaceChildren(new Option('All dates',''),...dates.map(v=>new Option(v,v)))
+ $('scope').value=''
+ $('names').replaceChildren(...[...new Set(plan.rows.map(x=>x[0]))].map(v=>new Option(v,v)))
+ $('rows').replaceChildren()
+ for(const x of plan.rows){
+ const [c,name,code,q,,id]=x,tr=$('rows').insertRow(),d=plan.mark[id]||{}
+ const field=(type,label)=>{const el=document.createElement('input');el.type=type;el.setAttribute('aria-label',label+' '+c+' '+code);return el}
+ const tick=field('checkbox','Print'),n=field('number','Plan Qty'),v=field('number','FG verified'),r=field('text','Remarks')
+ tick.checked=plan.printFlags?.[id]??(d.n>0)
+ n.min=1;v.min=0;n.step=v.step=1;n.value=d.n||'';n.readOnly=verify;v.value=d.v??'';r.value=d.r||''
+ const info=document.createElement('details'),title=document.createElement('summary')
+ info.open=verify;title.textContent='FG & production';info.append(title)
+ const line=t=>{const p=document.createElement('p');p.textContent=t;info.append(p)}
+ line('Entry pending does not establish physical status. Check the floor. Auto OQC / strapping excluded.')
+ line('Recorded FG: '+(x[7]===false?'Unknown':q)+' · Check physical stock. Do not add production to FG.')
+ for(const p of x[6]||[])line(planLabel({6:[p]})+' · '+(p.progress||'Stage data unavailable'))
+ const item=document.createElement('div');item.textContent=code+' · '+name;item.append(info)
+ const physical=document.createElement('select')
+ for(const k of ['Not checked','Physically ready · Entry pending','Ready · Entry matched','Partly ready','Not ready'])physical.add(new Option(k,k))
+ physical.value=d.physical||'Not checked'
+ const gap=document.createElement('span')
+ function update(){gap.textContent=v.value===''?'Pending':String(Number(n.value)-Number(v.value))}
+ update()
+ for(const value of [tick,ref(x),c,item,n,...(verify?[v,gap,physical]:[]),r])tr.insertCell().append(value)
+ function remember(){plan.printFlags??={};plan.printFlags[id]=tick.checked}
+ tick.onchange=()=>{remember();save();totals()}
+ function edit(e){
+ if(e.target===n){physical.value='Not checked';v.value='';tick.checked=n.value!=='';remember()}
+ update()
+ if(n.value||r.value)plan.mark[id]={physical:physical.value,n:n.validity.valid?Number(n.value):0,v:v.value!==''&&v.validity.valid?Number(v.value):null,r:r.value}
+ else delete plan.mark[id]
+ plan.approved='';save();totals()
+ }
+ physical.onchange=n.oninput=v.oninput=r.oninput=edit
+ }
+ filter()
+ }
+ $('verify').onclick=()=>{if(root.querySelector('#grid input:invalid'))return alert('Check quantities first.');verify=!verify;$('customer').value=$('item').value='';draw()}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ function replace(rows,source){
+ if(!rows.length)return alert('No plan or FG rows found. Existing review retained.')
+ if(!source.startsWith('Imported')&&plan.rows.length){
+ const ids=new Set(rows.map(x=>x[5]))
+ const retained=plan.rows.filter(x=>!ids.has(x[5])&&(plan.mark[x[5]]||plan.printFlags?.[x[5]]))
+ plan.rows=rows.concat(retained.map(x=>[...x.slice(0,3),0,0,x[5],[],false]))
+ plan.source=source+(retained.length?' '+retained.length+' saved rows missing from refresh. Verify separately.':'')
+ save();draw();return
+ }
+ if((Object.keys(plan.mark).length||printRows().length)&&!confirm('Replace this date’s review and clear its decisions and print selections? Download any approved CSV first.'))return
+ plan={rows,source,mark:{},qty2:true};save();draw()
+ }
+ async function refresh(){
+ const id=++version;$('load').disabled=true
+ try{let d=await batches(fetchRows,day,(count,from,to)=>{$('source').textContent='Loading FG · '+count+'/30 days checked · '+from+' to '+to},()=>id===version&&host.isConnected).catch(err=>{if(!fetchProduction||plan.rows.length)throw err;return {jobs:[],old:[],days:0}});if(id!==version||!host.isConnected)return
+ let status='Plan vs FG only. '
+ if(fetchProduction){
+  $('source').textContent='Checking Production App job cards…'
+  try{
+   d=productionPlans(await fetchProduction(),day,d)
+   status='Production App · '+d.appCount+' job cards + Plan vs FG. '
+  }catch{
+   if(id!==version||!host.isConnected)return
+   if(plan.rows.length){$('source').textContent='Production App unavailable. Saved list retained. Retry Refresh Plan + FG.';return}
+   status='Production App unavailable. Plan vs FG only. Retry refresh. '
+  }
+  if(id!==version||!host.isConnected)return
+ }
+ const rows=suggestions(d);$('source').textContent=plan.source
+ if(!rows.length){$('source').textContent='No plans or FG returned for '+d.days+' days. '+plan.source;return}
+ if(d.days<30&&plan.rows.length){$('source').textContent='FG timed out after '+d.days+' days. Saved review retained. '+plan.source;return}
+ replace(rows,status+(!d.days?'FG unavailable · verify before dispatch. ':d.days<30?'Partial FG results. ':'')+'Production window · 30 days ending '+day+' + old FG. Includes zero-FG plans. Plan qty is not added to stock. Latest FG entry '+(d.fg_last||'unknown')+'. Checked '+new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST.')
+ }catch(e){if(id===version)$('source').textContent='Refresh failed. '+e.message+' · '+plan.source}
+ finally{if(id===version)$('load').disabled=false}
+ }
+ function openDay(){
+ verify=false; version++;$('load').disabled=false;day=$('day').value||today;$('day').value=day
+ resetInvoices()
+ $('closing').value=localStorage.getItem('starish.cutoff:'+owner+day)||(day==='2026-12-17'?'2026-12-15':'')
+ key='starish.dispatch.qty2:'+owner+':'+day
+ const old=localStorage.getItem(key)
+ plan=old?JSON.parse(old):{rows:[],mark:{},source:'No saved review. Load FG or import your HTML review.'};draw()
+ if(!plan.source.startsWith('Imported'))refresh()
+ }
+ $('scope').onchange=$('planDate').onchange=filter
+ $('day').onchange=openDay;$('load').onclick=refresh
+ $('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return
+ const id=++version;$('load').disabled=false
+ try{const rows=parseReview(await f.text());if(id===version)replace(rows,'Imported snapshot · '+f.name+' · verify date and stock before confirmation.')}catch(err){alert(err.message)}
+ e.target.value=''
+ }
+ $('customer').oninput=$('item').oninput=filter
+ $('clear').onclick=()=>{$('scope').value=$('planDate').value='';$('customer').value=$('item').value='';filter()}
+ $('approve').onclick=()=>{
+ const selected=plan.rows.filter(x=>plan.mark[x[5]]?.n>0)
+ if($('load').disabled)return alert('Wait for the FG refresh to finish.')
+ if(root.querySelector('#grid input:invalid')||!selected.length)return alert('Check plan and FG quantities.')
+ const bad=selected.find(x=>plan.mark[x[5]].v==null)
+ if(bad)return alert('Verify FG quantity for '+bad[2]+' first.')
+ if(confirm('Confirm FG verification for '+selected.length+' items (including any shortages) across all filters for '+day+'?')){plan.approved=new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'});save();totals()}
+ }
+ const values=x=>{const d=plan.mark[x[5]];return [ref(x),x[0],x[2]+' · '+x[1]+' '+(x[6]||[]).map(p=>'JC '+p.jc+' '+(p.progress||'Stage unknown')).join(' | '),d?.n||'',d?.v??'',d?.v==null?'':d.n-d.v,[d?.physical,d?.r].filter(Boolean).join(' · ')]}
+ const cols=['Ref','Customer','Item','Plan Qty','FG verified','Gap','Physical check / notes']
+ $('pdf').onclick=()=>{
+ const chosen=printRows()
+ if(!chosen.length)return
+ try{
+ const status=plan.approved&&chosen.every(x=>plan.mark[x[5]]?.v!=null)?'Confirmed rows · '+plan.approved:'Draft for review'
+ const blob=dispatchPDF(day,cols,chosen.map(values),status)
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='Dispatch_Plan_'+day+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ }catch(e){alert('PDF export failed: '+e.message+'. Use Print selected and Save as PDF.')}
+ }
+ $('print').onclick=()=>{
+ const chosen=printRows();if(!chosen.length)return alert('Tick at least one item to print.')
+ const w=window.open('','_blank');if(!w)return alert('Allow print pop-ups for this portal.')
+ const doc=w.document;doc.title='Dispatch '+day
+ const style=doc.createElement('style');style.textContent='@page{size:A4 landscape;margin:10mm}body{font:10pt Arial;color:#14334a}table{width:100%;border-collapse:collapse}td,th{padding:5px;border:1px solid #9aafb9;height:9mm}td:nth-child(7){width:19%}tr{break-inside:avoid}th{background:#eef5f5}'
+ doc.head.append(style)
+ const title=doc.createElement('h2');title.textContent='STARISH  /  Dispatch review  ·  '+day+'  /  '+chosen.length+' lines'
+ const table=doc.createElement('table');doc.body.append(title,'FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.',table)
+ const hr=table.createTHead().insertRow();for(const col of cols){const th=doc.createElement('th');th.textContent=col;hr.append(th)}
+ const body=table.createTBody()
+ for(const x of chosen){const tr=body.insertRow();values(x).forEach((v,i)=>tr.insertCell().textContent=v)}
+ doc.body.append(doc.createElement('br'),'Dispatch in-charge ___________________    Time __________    FG Manager _____________________');w.print()
+ }
+ $('csv').onclick=()=>{
+ if(!printRows().length)return
+ const lines=[['Date',...cols,'Confirmed IST'],...printRows().map(x=>[day,...values(x),plan.mark[x[5]]?.v!=null?plan.approved||'':''])]
+ const csv=lines.map(line=>line.map(v=>'"'+String(v).replace(/^(\s*[=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
+ const a=document.createElement('a');a.download='Dispatch_'+day+'.csv';a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+ }
+ const legacy=$('difference')
+ legacy.innerHTML='<summary>FG vs Invoice Difference / previous review</summary><button type="button">Open previous review & invoice report</button>'
+ legacy.querySelector('button').onclick=()=>{
+  const view=document.createElement('div')
+  const close=document.createElement('button')
+  close.textContent='← Back to quantity plan'
+  const panel=document.createElement('div')
+  view.append(close,panel)
+  host.after(view);host.style.display="none"
+  close.onclick=()=>{view.remove();host.style.display=""}
+  previous(panel,owner,fetchRows,close.onclick,fetchDay,fetchProduction)
+ }
+ openDay()
+}
+
+// Local reconciliation only. Never post customer files or mutate stock.
+// A4 landscape. Render using browser fonts so local scripts and symbols survive export.
+export function dispatchPDF(day,cols,rows,stamp){
+ const canvas=document.createElement('canvas');canvas.width=2526;canvas.height=1785
+ const ctx=canvas.getContext('2d');ctx.scale(3,3)
+ const navy='#15354a',green='#086a62',edges=[26,67,194,425,490,568,625,816]
+ function font(size,bold=false){ctx.font=(bold?'bold ':'')+size+'px Arial, sans-serif'}
+ function label(s,x,y,color=navy){ctx.fillStyle=color;ctx.fillText(String(s),x,y)}
+ function wrap(value,width){
+ let line='',lines=[]
+ for(const word of String(value).split(/\s+/)){
+ if(line&&ctx.measureText(line+' '+word).width>width){lines.push(line);line=''}
+ if(line)line+=' '
+ for(const char of word){if(ctx.measureText(line+char).width>width){lines.push(line);line=''}line+=char}
+ }
+ lines.push(line);return lines
+ }
+ const pages=[[]];let used=0
+ font(9)
+ for(const row of rows){
+ const cells=row.map((v,i)=>wrap(v,edges[i+1]-edges[i]-12))
+ const height=Math.max(31,12+11*Math.max(...cells.map(c=>c.length)))
+ if(height>434)throw Error('Please shorten the note for row '+row[0])
+ if(used+height>434){pages.push([]);used=0}
+ pages.at(-1).push({cells,height});used+=height
+ }
+ let bytes=0;const parts=[],offsets=[0],enc=new TextEncoder()
+ function add(v){const b=typeof v==='string'?enc.encode(v):v;parts.push(b);bytes+=b.length}
+ function obj(id){offsets[id]=bytes;add(id+' 0 obj\n')}
+ add('%PDF-1.4\n');obj(1);add('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+ obj(2);add('<< /Type /Pages /Count '+pages.length+' /Kids ['+pages.map((_,i)=>(3+i*3)+' 0 R').join(' ')+'] >>\nendobj\n')
+ pages.forEach((page,i)=>{
+ ctx.fillStyle='white';ctx.fillRect(0,0,842,595)
+ font(10,true);label('STARISH   /   DISPATCH PLANNING',26,24,green);label('PAGE '+(i+1)+' / '+pages.length,741,24)
+ font(18,true);label('Dispatch plan  |  '+day,26,47)
+ font(10,true);label(rows.length+' selected   |   Plan qty '+rows.reduce((a,r)=>a+Number(r[3]),0).toLocaleString('en-IN'),570,47)
+ font(9);label('FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.',26,65)
+ label(stamp,570,65,green)
+ ctx.fillStyle=navy;ctx.fillRect(26,76,790,24);font(9,true)
+ cols.forEach((col,j)=>label(col,edges[j]+6,91,'white'))
+ let y=100;font(9);ctx.strokeStyle='#b6cbd1';ctx.lineWidth=0.45
+ page.forEach(({cells,height},index)=>{
+ ctx.fillStyle=index%2?'#eff6f7':'white';ctx.fillRect(26,y,790,height)
+ cells.forEach((lines,j)=>{ctx.strokeRect(edges[j],y,edges[j+1]-edges[j],height);lines.forEach((line,k)=>label(line,edges[j]+6,y+15+11*k))})
+ y+=height
+ })
+ font(10,true);label('Dispatch in-charge _________________________       Time ______________       FG Manager _________________________',26,565)
+ const base=3+i*3
+ obj(base);add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /XObject << /Sheet '+(base+2)+' 0 R >> >> /Contents '+(base+1)+' 0 R >>\nendobj\n')
+ const stream='q 842 0 0 595 0 0 cm /Sheet Do Q\n'
+ obj(base+1);add('<< /Length '+stream.length+' >>\nstream\n'+stream+'endstream\nendobj\n')
+ const img=Uint8Array.from(atob(canvas.toDataURL('image/jpeg',0.94).split(',')[1]),c=>c.charCodeAt(0))
+ obj(base+2);add('<< /Type /XObject /Subtype /Image /ColorSpace /DeviceRGB /BitsPerComponent 8 /Width 2526 /Height 1785 /Filter /DCTDecode /Length '+img.length+' >>\nstream\n');add(img);add('\nendstream\nendobj\n')
+ })
+ const pos=bytes;add('xref\n0 '+offsets.length+'\n0000000000 65535 f \n')
+ offsets.slice(1).forEach(x=>add(String(x).padStart(10,'0')+' 00000 n \n'))
+ add('trailer\n<< /Root 1 0 R /Size '+offsets.length+' >>\nstartxref\n'+pos+'\n%%EOF\n')
+ return new Blob(parts,{type:'application/pdf'})
+}
