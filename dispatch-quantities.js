@@ -196,7 +196,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  function partsOf(x){
  const d=plan.mark[x[5]]
  if(!d?.n)return []
- return d.parts||[[1,d.n]]
+ return d.parts||[[0,d.n]]
  }
  function assigned(rows){
  return rows.flatMap(x=>{
@@ -211,15 +211,15 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!n)return
  const dlg=document.createElement('dialog')
  dlg.style.cssText='max-width:min(94vw,560px);border:0;border-radius:14px;padding:24px;color:#16354b;box-shadow:0 8px 60px #16354b40'
- dlg.innerHTML='<h2>Vehicle allocation</h2><p></p><b></b><p>Use the same vehicle number for items travelling together for this customer. Add a row to split one item.</p><div></div><button type="button">+ Add vehicle</button><h3 role="status"></h3><footer><button>Apply split</button> <button>Cancel</button></footer>'
+ dlg.innerHTML='<h2>Choose vehicle / Split qty</h2><p></p><b></b><p>Choose V1, V2 or enter another number. Use the same number for items going together for this customer. Add a vehicle to split the quantity.</p><div></div><button type="button">+ Add vehicle</button><h3 role="status"></h3><footer><button>Apply</button> <button>Cancel</button></footer>'
  const area=dlg.querySelector('div'),[add,apply,cancel]=dlg.querySelectorAll('button')
  dlg.querySelector('p').textContent=x[0]+' · '+x[1]
  dlg.querySelector('b').textContent='Dispatch Plan Qty '+n
  const parts=partsOf(x).map(p=>p.slice())
  function check(){
  const sum=parts.reduce((a,p)=>a+p[1],0),unique=new Set(parts.map(p=>p[0])).size===parts.length
- dlg.querySelector('h3').textContent='Assigned '+sum+' / '+n+' · '+(!unique?'Duplicate vehicle':sum>n?'Excess '+(sum-n):sum<n?'Remaining '+(n-sum):validSplit(parts,n)?'Balanced':'Enter positive whole numbers')
- apply.disabled=!validSplit(parts,n)
+ dlg.querySelector('h3').textContent='Assigned '+sum+' / '+n+' · '+(parts.some(p=>!p[0])?'Choose vehicle':!unique?'Duplicate vehicle':sum>n?'Excess '+(sum-n):sum<n?'Remaining '+(n-sum):validSplit(parts,n)?'Balanced':'Enter positive whole numbers')
+ apply.disabled=!validSplit(parts,n);add.disabled=parts.some(p=>!p[0])
  }
  function paint(){
  area.replaceChildren()
@@ -228,9 +228,17 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  line.style.cssText='display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0'
  for(const [j,label] of ['Vehicle V','Qty'].entries()){
  const input=document.createElement('input')
- input.type='number';input.min=1;input.step=1;input.style.width=j?'110px':'72px';input.value=p[j]||'';input.setAttribute('aria-label',label+' '+(i+1))
+ input.type='number';input.min=1;input.step=1;input.style.width=j?'110px':'72px';input.value=p[j]||'';input.setAttribute('aria-label',label+' '+(i+1));if(!j)input.placeholder='No.'
  input.oninput=()=>{p[j]=Number(input.value);check()}
  line.append(label,input)
+ if(!j){
+ const choices=new Set([1,2,3,...plan.rows.filter(r=>r[0]===x[0]).flatMap(r=>partsOf(r).map(t=>t[0])).filter(Boolean)])
+ for(const v of [...choices].sort((a,b)=>a-b)){
+ const pick=document.createElement('button');pick.textContent='V'+v;pick.type='button'
+ pick.style.cssText='padding:5px 9px;min-height:30px;'+(p[0]===v?'background:#15354a':'background:#e5f2ef;color:#14554f')
+ pick.onclick=()=>{p[0]=v;paint()};line.append(pick)
+ }
+ }
  }
  const del=document.createElement('button');del.textContent='Remove';del.disabled=parts.length===1
  del.onclick=()=>{parts.splice(i,1);paint()}
@@ -238,7 +246,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  })
  check()
  }
- add.onclick=()=>{let v=1;while(parts.some(p=>p[0]===v))v++;parts.push([v,Math.max(0,n-parts.reduce((a,p)=>a+p[1],0))]);paint()}
+ add.onclick=()=>{parts.push([0,Math.max(0,n-parts.reduce((a,p)=>a+p[1],0))]);paint()}
  cancel.onclick=()=>dlg.close()
  apply.onclick=()=>{
  if(!validSplit(parts,n)||plan.mark[id]!==d||d.n!==n)return
@@ -270,7 +278,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  frame.hidden=true;result.textContent='Checking selected loads by customer…'
  try{
  const ready=new Promise((resolve,reject)=>{frame.onload=resolve;frame.onerror=reject})
- frame.src='./vehicle.html?suggestOnly=1&v=6';root.append(frame)
+ frame.src='./vehicle.html?suggestOnly=1&v=7';root.append(frame)
  const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups,names,payload,routing)),new Promise((_,reject)=>setTimeout(reject,90000))])
  if(id===request)result.textContent=['Estimated per vehicle group · Verify dimensions and rated payload before loading.',...rows].join('\n')
  return new Map([...groups.keys()].map((c,i)=>[c,rows[i].slice(String(c).length+3)]))
@@ -286,7 +294,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('print').textContent='Print selected ('+count+')'
  $('print').disabled=$('pdf').disabled=$('csv').disabled=!count
  const checked=marks.filter(d=>d.v!=null)
- $('tot').textContent=(broken?'Fix split · Vehicle quantities must match Plan Qty. ':'')+shown.length+' shown · '+marks.length+' planned · Plan Qty '+marks.reduce((n,d)=>n+d.n,0)+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
+ $('tot').textContent=(broken?'Choose a vehicle for each planned item. Split quantities must match Plan Qty. ':'')+shown.length+' shown · '+marks.length+' planned · Plan Qty '+marks.reduce((n,d)=>n+d.n,0)+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
  $('approve').hidden=!verify
  $('pdf').textContent=verify?'FG PDF':'PDF · Vehicle column'
  $('vehicles').hidden=verify;request++;result.textContent='';$('csv').textContent=verify?'FG CSV':'Plan CSV'
@@ -357,7 +365,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  function labelSplit(){
  const parts=partsOf(x)
  split.disabled=!parts.length;split.style.whiteSpace='nowrap'
- split.textContent=parts.length?(validSplit(parts,plan.mark[id].n)?parts.map(([v,q])=>'V'+v+' × '+q).join(' / '):'Fix split')+' · Edit':'Enter qty'
+ split.textContent=parts.length&&!parts[0][0]?'Choose vehicle':parts.length?(validSplit(parts,plan.mark[id].n)?parts.map(([v,q])=>'V'+v+' × '+q).join(' / '):'Fix split')+' · Edit':'Enter qty'
  }
  if(!verify){tr.insertCell().append(split);labelSplit();split.onclick=()=>allocate(x,labelSplit)}
  const remove=document.createElement('button')
@@ -540,7 +548,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!g?.items||Array.isArray(g.items))throw Error('Unknown plan format')
  for(const [code,n] of Object.entries(g.items)){
  if(!Number.isSafeInteger(+n)||+n<=0)throw Error('Check SQL quantity')
- rows.push([customer,code,+n,g.meta?.[code]?.name||code,g.meta?.[code]?.jc||'',g.meta?.[code]?.parts||[[1,+n]]])
+ rows.push([customer,code,+n,g.meta?.[code]?.name||code,g.meta?.[code]?.jc||'',g.meta?.[code]?.parts||null])
  }
  }
  return rows.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))
@@ -559,7 +567,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if((Object.keys(plan.mark).length||printRows().length)&&!confirm('Open '+list.length+' SQL items for '+date+' and replace this local draft, including local FG checks?')){msg.textContent='Local draft retained.';return}
  const next={...plan,rows:[...plan.rows],card:{},mark:{},printFlags:{},approved:''}
  for(const [customer,code,n,name,jc,parts] of list){
- if(!validSplit(parts,n))throw Error('Check saved vehicle split for '+code)
+ if(parts&&!validSplit(parts,n))throw Error('Check saved vehicle split for '+code)
  const x=suggestions({jobs:[{customer,code,model:name}]})[0]
  if(next.mark[x[5]])throw Error('Duplicate item. Check customer names.')
  if(!next.rows.some(r=>r[5]===x[5]))next.rows.push(x)
