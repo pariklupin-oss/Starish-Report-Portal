@@ -1,3 +1,6 @@
+export function plannerOwner(){
+ return document.getElementById('dispatchMenu')?.isConnected&&!document.getElementById('shell')?.hidden?identity:''
+}
 const label='Dispatch Planning'
 let panel,identity='',configured=new Set(),editing=''
 function closePlan(){
