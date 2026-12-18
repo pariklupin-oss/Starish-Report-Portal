@@ -287,14 +287,16 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  function totals(){
  const broken=plan.rows.some(x=>plan.mark[x[5]]?.n>0&&!validSplit(partsOf(x),plan.mark[x[5]].n))
- const count=broken||root.querySelector('#grid input:invalid')?0:printRows().length
- $('suggest').disabled=broken;$('saveSQL').disabled=broken
+ const selected=printRows(),count=selected.length
+ const pending=verify?[]:selected.filter(x=>plan.mark[x[5]]?.n>0&&!validSplit(partsOf(x),plan.mark[x[5]].n))
+ const blocked=!count||pending.length>0||!!root.querySelector('#grid input:invalid')
+ $('suggest').disabled=verify?broken:blocked;$('saveSQL').disabled=broken
  $('approve').disabled=broken
  const marks=Object.values(plan.mark).filter(d=>d.n>0)
  $('print').textContent='Print selected ('+count+')'
- $('print').disabled=$('pdf').disabled=$('csv').disabled=!count
+ $('print').disabled=$('pdf').disabled=$('csv').disabled=blocked
  const checked=marks.filter(d=>d.v!=null)
- $('tot').textContent=(broken?'Choose a vehicle for each planned item. Split quantities must match Plan Qty. ':'')+shown.length+' shown · '+marks.length+' planned · Plan Qty '+marks.reduce((n,d)=>n+d.n,0)+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
+ $('tot').textContent=(pending.length?'Print / PDF: choose vehicle or fix split for '+pending.length+' selected item(s) or untick them: '+pending.slice(0,3).map(x=>x[0]+' '+x[1]).join(', ')+'. ':broken?'Save to SQL requires vehicle assignments for all planned items. ':'')+shown.length+' shown · '+marks.length+' planned · Plan Qty '+marks.reduce((n,d)=>n+d.n,0)+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
  $('approve').hidden=!verify
  $('pdf').textContent=verify?'FG PDF':'PDF · Vehicle column'
  $('vehicles').hidden=verify;request++;result.textContent='';$('csv').textContent=verify?'FG CSV':'Plan CSV'
