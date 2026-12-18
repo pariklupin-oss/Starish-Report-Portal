@@ -307,7 +307,7 @@ if(new URLSearchParams(location.search).has('suggestOnly')){
  const factor=m[3].toLowerCase()==='cm'?10:1
  return {name,spec:{cat:'BOARD',ply,l:+m[1]*factor,w:+m[2]*factor}}
 }
-window.suggestDispatch=async (groups,names)=>{
+window.suggestDispatch=async (groups,names,payload)=>{
  S.veh=(await rpc('dsp_vehicles')||[]).filter(v=>v.l_ft>0&&v.w_ft>0&&v.h_ft>0&&pl(v)>0);
  if(!S.veh.length)throw Error('No vehicles');
  const result=[];
@@ -320,12 +320,17 @@ window.suggestDispatch=async (groups,names)=>{
  if(code&&hits.length!==1)hits=exact(await rpc('dsp_items',{p_customer:customer,p_q:null}))
  const it=hits.length===1?hits[0]:boardFromName(names?.get(customer)?.get(code)||'')
  if(!it||!piece(it))missing.push(code||'item code missing')
- else {if(hits.length!==1)estimated=true;list.push({it,qty})}
+ else {if(hits.length!==1)estimated=true;list.push({it:{...it,code},qty})}
  }
  if(missing.length){result.push(customer+' — Check item / dimensions · '+missing.join(', '));continue}
  const {trucks}=plan(list);
  const complete=list.every(x=>trucks.flatMap(t=>t.rows).reduce((n,r)=>n+(r.x.it===x.it?r.x.qty:0),0)===x.qty);
  const ok=complete&&trucks.every(t=>!t.bad.length&&t.pct<=97&&t.wpct!=null&&t.wpct<=100);
+ if(ok&&payload?.[customer]){
+ const dest=payload[customer]
+ for(const {it} of list)dest.meta[it.code].spec=it.spec
+ dest.trucks=trucks.map(r=>({vehicle:r.v.name,vid:r.v.id,pct:Math.round(r.pct),wt:Math.round(r.wt),items:r.rows.map(y=>({code:y.x.it.code,name:y.x.it.name,qty:y.x.qty,bundles:y.bundles}))}))
+ }
  result.push(customer+' — '+(ok?(estimated?'Est. by size · ':'')+trucks.map(t=>t.v.name+' (~'+fmt(t.wt)+' kg)').join(' + '):'Check fit and payload in Vehicle Planner'));
  }catch{result.push(customer+' — Unable to check vehicle. Retry.')}
  }
