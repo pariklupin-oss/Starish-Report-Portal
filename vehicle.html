@@ -100,7 +100,21 @@ function layout(list,v){const VL=num(v.l_ft)*FT*lf(v),VW=num(v.w_ft)*FT,VH=num(v
  return {v,len,VL,pct:VL?len*100/VL:999,wt,rows,bad,wpct:pl(v)?wt*100/pl(v):null};}
 
 const cap=v=>num(v.l_ft)*num(v.h_ft);
-function plan(list){const vs=S.veh.slice().sort((a,b)=>cap(a)-cap(b));const all=vs.map(v=>layout(list,v));
+function plan(list){
+ if(!list.some(x=>x.it.parts?.length))return estimateVehicle(list)
+ const groups=new Map()
+ for(const x of list){
+ const parts=x.it.parts||[[1,x.qty]]
+ if(parts.reduce((a,p)=>a+Number(p[1]),0)!==Number(x.qty))return {all:[],trucks:[],split:true}
+ for(const [v,qty] of parts){
+ if(!groups.has(v))groups.set(v,[])
+ groups.get(v).push({it:x.it,qty})
+ }
+ }
+ const trucks=[...groups.keys()].sort((a,b)=>a-b).flatMap(v=>estimateVehicle(groups.get(v)).trucks.map(r=>({...r,group:'V'+v})))
+ return {all:trucks,trucks,split:trucks.length>1}
+}
+function estimateVehicle(list){const vs=S.veh.slice().sort((a,b)=>cap(a)-cap(b));const all=vs.map(v=>layout(list,v));
  const fit=all.find(r=>!r.bad.length&&r.pct<=97&&(r.wpct==null||r.wpct<=100));if(fit)return {all,trucks:[fit]};
  // split: fill the biggest vehicle again and again, then the smallest vehicle that takes the rest
  const big=vs[vs.length-1];let rest=list.map(x=>({...x})),trucks=[],guard=0;
@@ -120,8 +134,8 @@ S.loads=store.get();S.cust='';S.all={};
 // 16-12-2026: today's plan is also saved on the server, so the Report Portal (owner) can see it and other phones get the same plan
 let pushT=null;S.sync='';
 function dayPayload(){const out={};Object.keys(S.loads).forEach(c=>{const L=S.loads[c],list=listOf(c);if(!list.length)return;const P=plan(list);
- const meta={};Object.entries(L.meta).forEach(([k,m])=>{meta[k]={code:m.code,name:m.name,customer:m.customer,stock:m.stock,wos:m.wos,spec:m.spec,used:m.used,avg_qty:m.avg_qty,inv:m.inv};});
- out[c]={items:L.items,meta,trucks:P.trucks.map(r=>({vehicle:r.v.name,vid:r.v.id,pct:Math.round(r.pct),wt:Math.round(r.wt),items:r.rows.map(x=>({code:x.x.it.code,name:x.x.it.name,qty:x.x.qty,bundles:x.bundles}))}))};});return out;}
+ const meta={};Object.entries(L.meta).forEach(([k,m])=>{meta[k]={parts:m.parts,jc:m.jc,source:m.source,code:m.code,name:m.name,customer:m.customer,stock:m.stock,wos:m.wos,spec:m.spec,used:m.used,avg_qty:m.avg_qty,inv:m.inv};});
+ out[c]={items:L.items,meta,trucks:P.trucks.map(r=>({group:r.group,vehicle:r.v.name,vid:r.v.id,pct:Math.round(r.pct),wt:Math.round(r.wt),items:r.rows.map(x=>({code:x.x.it.code,name:x.x.it.name,qty:x.x.qty,bundles:x.bundles}))}))};});return out;}
 function schedulePush(){clearTimeout(pushT);S.sync='Saving plan…';pushT=setTimeout(async()=>{try{await rpc('dsp_dayplan_save',{p_date:today(),p_day:dayPayload()});S.sync='Plan saved for the Report Portal '+new Date().toTimeString().slice(0,5);}catch(e){S.sync='Plan not saved to the server: '+e.message;}const el=$('#syncMsg');if(el)el.textContent=S.sync;},1500);}
 async function pullPlan(){if(Object.keys(S.loads).length)return;try{const d=await rpc('dsp_dayplan_get',{p_date:today()})||{};const L={};Object.entries(d).forEach(([c,v])=>{if(v&&v.items&&Object.keys(v.items).length)L[c]={items:v.items,meta:v.meta||{}};});if(Object.keys(L).length){S.loads=L;try{localStorage.setItem('vp.plan',JSON.stringify({date:today(),loads:L}));}catch{}S.sync='Plan loaded from the server';draw();}}catch(e){}}
 {const _set=store.set;store.set=l=>{_set(l);schedulePush();};}
@@ -280,7 +294,7 @@ function bindQty(){const sel=S.sel||(S.sel=new Set());
  document.querySelectorAll('[data-unsel]').forEach(b=>b.onclick=()=>{const k=b.dataset.unsel;sel.delete(k);const it=S.items.find(x=>x.code===k);const c=it?custOf(it):S.cust;const L=S.loads[c];if(L&&L.items[k]){delete L.items[k];delete L.meta[k];if(!Object.keys(L.items).length)delete S.loads[c];store.set(S.loads);}draw();});
  const qs=[...document.querySelectorAll('input.q')];qs.forEach((e,n)=>e.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();e.blur();setTimeout(()=>document.querySelectorAll('input.q')[n+1]?.focus(),60);}});
  document.querySelectorAll('input.q').forEach(e=>e.onchange=()=>{const it=S.items[+e.dataset.i],c=custOf(it);S.cust=c;const L=S.loads[c]=S.loads[c]||{items:{},meta:{}};
-  const q=Math.max(0,Math.round(num(e.value)));if(q>0){L.items[it.code]=q;L.meta[it.code]=it;}else{delete L.items[it.code];delete L.meta[it.code];}if(!Object.keys(L.items).length)delete S.loads[c];store.set(S.loads);
+  const q=Math.max(0,Math.round(num(e.value)));if(q>0){const prev=L.meta[it.code];if(prev?.parts?.length>1&&q!==L.items[it.code]){e.value=L.items[it.code];alert('Change split quantities in Dispatch Planning.');return}L.items[it.code]=q;L.meta[it.code]=prev?.parts?{...it,jc:prev.jc,source:prev.source,parts:prev.parts.length>1?prev.parts:[[prev.parts[0][0],q]]}:it;}else{delete L.items[it.code];delete L.meta[it.code];}if(!Object.keys(L.items).length)delete S.loads[c];store.set(S.loads);
   const y=$('#items').scrollTop;draw();$('#items').scrollTop=y;});
  const fr=$('#frow');if(fr)fr.style.display=S.step==='qty'?'none':'';}
 function draw(){$('#items').innerHTML=itemsHtml();{const sb=$('#sbar'),h=sbarHtml();sb.innerHTML=h;sb.style.display=h?'flex':'none';if($('#sbGo'))$('#sbGo').onclick=()=>$('#out')?.scrollIntoView?.({behavior:'smooth'});}$('#out').innerHTML=custPlanHtml()+dayHtml()+entryHtml();bindEntry();
@@ -307,17 +321,18 @@ if(new URLSearchParams(location.search).has('suggestOnly')){
  const factor=m[3].toLowerCase()==='cm'?10:1
  return {name,spec:{cat:'BOARD',ply,l:+m[1]*factor,w:+m[2]*factor}}
 }
-window.suggestDispatch=async (groups,names,payload)=>{
+window.suggestDispatch=async (groups,names,payload,routing)=>{
  S.veh=(await rpc('dsp_vehicles')||[]).filter(v=>v.l_ft>0&&v.w_ft>0&&v.h_ft>0&&pl(v)>0);
  if(!S.veh.length)throw Error('No vehicles');
  const result=[];
  for(const [customer,items] of groups){
+ const route=routing?.get(customer)||{customer,v:1}
  try{
  const list=[],missing=[];let estimated=false;
  for(const [code,qty] of items){
  const exact=rows=>(rows||[]).filter(it=>String(it.code).trim().toUpperCase()===code&&piece(it))
  let hits=code?exact(await rpc('dsp_items',{p_customer:null,p_q:code})):[]
- if(code&&hits.length!==1)hits=exact(await rpc('dsp_items',{p_customer:customer,p_q:null}))
+ if(code&&hits.length!==1)hits=exact(await rpc('dsp_items',{p_customer:route.customer,p_q:null}))
  const it=hits.length===1?hits[0]:boardFromName(names?.get(customer)?.get(code)||'')
  if(!it||!piece(it))missing.push(code||'item code missing')
  else {if(hits.length!==1)estimated=true;list.push({it:{...it,code},qty})}
@@ -326,12 +341,12 @@ window.suggestDispatch=async (groups,names,payload)=>{
  const {trucks}=plan(list);
  const complete=list.every(x=>trucks.flatMap(t=>t.rows).reduce((n,r)=>n+(r.x.it===x.it?r.x.qty:0),0)===x.qty);
  const ok=complete&&trucks.every(t=>!t.bad.length&&t.pct<=97&&t.wpct!=null&&t.wpct<=100);
- if(ok&&payload?.[customer]){
- const dest=payload[customer]
+ if(ok&&payload?.[route.customer]){
+ const dest=payload[route.customer]
  for(const {it} of list)dest.meta[it.code].spec=it.spec
- dest.trucks=trucks.map(r=>({vehicle:r.v.name,vid:r.v.id,pct:Math.round(r.pct),wt:Math.round(r.wt),items:r.rows.map(y=>({code:y.x.it.code,name:y.x.it.name,qty:y.x.qty,bundles:y.bundles}))}))
+ dest.trucks=dest.trucks.concat(trucks.map(r=>({group:'V'+route.v,vehicle:r.v.name,vid:r.v.id,pct:Math.round(r.pct),wt:Math.round(r.wt),items:r.rows.map(y=>({code:y.x.it.code,name:y.x.it.name,qty:y.x.qty,bundles:y.bundles}))})))
  }
- result.push(customer+' — '+(ok?(estimated?'Est. by size · ':'')+trucks.map(t=>t.v.name+' (~'+fmt(t.wt)+' kg)').join(' + '):'Check fit and payload in Vehicle Planner'));
+ result.push(customer+' — '+(ok?(trucks.length>1?'Multiple vehicles · ':'')+(estimated?'Est. by size · ':'')+trucks.map(t=>t.v.name+' (~'+fmt(t.wt)+' kg)').join(' + '):'Check fit and payload in Vehicle Planner'));
  }catch{result.push(customer+' — Unable to check vehicle. Retry.')}
  }
  return result;
