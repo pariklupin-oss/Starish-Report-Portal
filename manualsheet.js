@@ -1,4 +1,4 @@
-/* Manual Job Sheet (17-12-2026): pending jobs for manual / semi-auto machines, process-wise, printed on A4
+/* Manual Job Sheet (17-12-2026, format confirmed 18-12-2026): pending jobs for manual / semi-auto machines, process-wise, printed on A4
    so operators can write today's qty on paper. Data: Supabase manual_pending() over production_planning_test (Production V3).
    Done qty = production already entered for that process, so the next day's sheet shows only the balance. Read-only. */
 const URL_='https://axgyeppfrcmhwrpxztvv.supabase.co/rest/v1/rpc/',KEY_='sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT';
@@ -30,7 +30,7 @@ function byGroup(L){const G={};L.forEach(r=>{(G[r.process]=G[r.process]||[]).pus
 
 function draw(){const el=S.root;if(!el)return;const G=groups(),L=shown(),B=byGroup(L);
   el.innerHTML=CSS+`<div class="mjs"><div class="card"><h2>Manual Job Sheet</h2>
-  <p class="muted">Pending jobs on manual and semi-auto machines with plan date today or earlier. "Done" is the qty already entered in the app for that process, so each day only the balance is left. All processes print on one A4 sheet, grouped by process, the operator writes today's qty, then the qty is entered in the app.</p>
+  <p class="muted">Pending jobs on manual machines with plan date today or earlier. "Done" is the qty already entered in the app for that process, so each day only the balance is left. All processes print on one A4 sheet, grouped by process, the operator writes today's qty, then the qty is entered in the app.</p>
   <div class="chips">${Object.keys(G).map(p=>`<label class="${S.off[p]?'':'on'}"><input type="checkbox" data-g="${esc(p)}" ${S.off[p]?'':'checked'}>${esc(tc(p))} (${G[p].length})</label>`).join('')||'<span class="muted">'+(S.busy?'Loading…':'No pending manual jobs.')+'</span>'}</div>
   <div class="bar"><label>Search<input id="mjsQ" value="${esc(S.q)}" placeholder="WO, job card, customer, item"></label>
    <label style="flex-direction:row;align-items:center;gap:6px;color:#263238"><input type="checkbox" id="mjsReady" ${S.ready?'checked':''}>Only jobs where the previous process has qty</label>
@@ -45,16 +45,13 @@ function draw(){const el=S.root;if(!el)return;const G=groups(),L=shown(),B=byGro
   el.querySelector('#mjsBlank').onchange=e=>{S.blank=Math.max(0,Math.min(20,Math.round(num(e.target.value))));};
   el.querySelector('#mjsPrint').onclick=print;el.querySelector('#mjsCsv').onclick=csv;el.querySelector('#mjsRe').onclick=load;}
 
-// 18-12-2026: same fields as the Production app entry, so the operator fills them here and the supervisor types them into the app
-function sheet(B){const cols=15;let n=0;const E='<td class="box"></td>'.repeat(7);
-  const body=Object.entries(B).map(([p,rows])=>`<tr class="grp"><td colspan="${cols}">${esc(tc(p))} — ${rows.length} jobs</td></tr>`+rows.map(r=>`<tr><td>${++n}</td><td><b>${esc(r.jc)}</b></td><td>${esc(r.customer)}</td><td>${esc(r.item)}<br><span class="c">${esc(r.code)}</span></td><td>${dmy(r.plan_date)}<br><b>${fmt(r.plan)}</b></td><td>${esc(tc(r.prev_process||'—'))}${r.prev_process?'<br><b>'+fmt(r.prev_qty)+'</b>':''}${r.ready?'':' <i>(waiting)</i>'}</td><td class="n">${fmt(r.done)}</td><td class="n bal">${fmt(r.balance)}</td>${E}</tr>`).join('')).join('');
-  const blank=Array.from({length:S.blank},()=>`<tr class="bl">${'<td></td>'.repeat(8)}${E}</tr>`).join('');
+function sheet(B){const cols=11;let n=0;
+  const body=Object.entries(B).map(([p,rows])=>`<tr class="grp"><td colspan="${cols}">${esc(tc(p))} — ${rows.length} jobs</td></tr>`+rows.map(r=>`<tr><td>${++n}</td><td>${esc(r.jc)}</td><td>${esc(r.customer)}</td><td>${esc(r.item)}<br><span class="c">${esc(r.code)}</span></td><td>${dmy(r.plan_date)}</td><td class="n">${fmt(r.plan)}</td><td>${esc(tc(r.prev_process||'—'))}${r.prev_process?'<br><b>'+fmt(r.prev_qty)+'</b>':''}${r.ready?'':' <i>(waiting)</i>'}</td><td class="n">${fmt(r.done)}</td><td class="n"><b>${fmt(r.balance)}</b></td><td class="box"></td><td></td></tr>`).join('')).join('');
+  const blank=Array.from({length:S.blank},()=>`<tr class="bl">${'<td></td>'.repeat(9)}<td class="box"></td><td></td></tr>`).join('');
   return `<section><div class="hd"><div><b>STARISH AUTOPAC PVT LTD</b><h1>Manual Job Sheet</h1></div>
-  <table class="info"><tr><td>Production date: <b>${today()}</b></td><td>Shift: ________</td></tr><tr><td>Operator: ____________________</td><td>Machine: ____________</td></tr></table></div>
-  <table class="t"><colgroup><col style="width:2.5%"><col style="width:4%"><col style="width:10%"><col style="width:18%"><col style="width:6.5%"><col style="width:9%"><col style="width:5%"><col style="width:5.5%"><col style="width:4.5%"><col style="width:4.5%"><col style="width:5%"><col style="width:6.5%"><col style="width:5%"><col style="width:4%"><col style="width:10%"></colgroup><thead><tr><th rowspan="2" style="width:2.5%">#</th><th rowspan="2" style="width:4.5%">Job card</th><th rowspan="2" style="width:12%">Customer</th><th rowspan="2">Item</th><th rowspan="2" style="width:6.5%">Plan date / Plan qty</th><th rowspan="2" style="width:9%">Previous process (qty)</th><th rowspan="2" style="width:5%">Done till now</th><th rowspan="2" style="width:5.5%">Balance to make</th><th colspan="7" class="fill">Fill today — today's work only, not the total (same fields as the Production app entry)</th></tr>
-  <tr><th class="fill" style="width:5%">Start time</th><th class="fill" style="width:5%">End time</th><th class="fill" style="width:5.5%">Input qty</th><th class="fill" style="width:6%">Production qty<br>(today only)</th><th class="fill" style="width:5%">Rejection qty</th><th class="fill" style="width:4.5%">No of pallets</th><th class="fill" style="width:7%">Remarks</th></tr></thead>
+  <table class="info"><tr><td>Date: <b>${today()}</b></td><td>Shift: ________</td></tr><tr><td>Operator: ____________________</td><td>Machine: ____________</td></tr></table></div>
+  <table class="t"><thead><tr><th style="width:3%">#</th><th style="width:5%">Job card</th><th style="width:17%">Customer</th><th>Item</th><th style="width:7%">Plan date</th><th style="width:6%">Plan qty</th><th style="width:13%">Previous process (qty)</th><th style="width:6%">Done</th><th style="width:6%">Balance</th><th style="width:9%">Today's qty<br>(today only)</th><th style="width:8%">Remarks</th></tr></thead>
   <tbody>${body}${blank}</tbody></table>
-  <p class="note">Done = qty already entered in the Production app for this process. After today's qty is entered in the app, tomorrow's sheet shows only the balance.</p>
   <div class="ft"><span>Operator sign: ______________</span><span>Supervisor sign: ______________</span><span>Entered in app by: ______________</span></div></section>`;}
 
 function print(){const B=byGroup(shown());if(!Object.keys(B).length){alert('No job to print.');return;}
@@ -63,9 +60,9 @@ function print(){const B=byGroup(shown());if(!Object.keys(B).length){alert('No j
   section{page-break-after:always}section:last-child{page-break-after:auto}
   .hd{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:6px}.hd b{font-size:11px}.hd h1{font-size:17px;margin:2px 0 0}
   .info td{font-size:11.5px;padding:2px 10px}
-  table.t{width:100%;border-collapse:collapse;table-layout:fixed}.t th,.t td{border:1px solid #000;padding:3px 3px;font-size:9.5px;vertical-align:top;word-wrap:break-word}
+  table.t{width:100%;border-collapse:collapse;table-layout:fixed}.t th,.t td{border:1px solid #000;padding:4px 4px;font-size:10.5px;vertical-align:top;word-wrap:break-word}
   .t th{background:#e8e8e8;font-size:10px;text-align:left}.t td.n{text-align:right}.t .c{color:#444;font-size:9.5px}.t td.box{background:#fff;border:2px solid #000}
-  .t tr{page-break-inside:avoid;height:30px}.t tr.grp td{background:#d9d9d9;font-weight:700;font-size:11px;height:auto;padding:3px 5px}.t tr.bl td{height:28px}.t th.fill{background:#cfe2f3;text-align:center}.t td.bal{font-weight:700;font-size:11.5px}.note{font-size:9.5px;margin:4px 0 0}thead{display:table-header-group}
+  .t tr{page-break-inside:avoid;height:30px}.t tr.grp td{background:#d9d9d9;font-weight:700;font-size:11px;height:auto;padding:3px 5px}.t tr.bl td{height:28px}thead{display:table-header-group}
   .ft{display:flex;justify-content:space-between;margin-top:14px;font-size:11px}
   </style></head><body>${sheet(B)}</body></html>`;
   const w=window.open('','_blank');if(w){w.document.write(html);w.document.close();setTimeout(()=>{w.focus();w.print();},400);return;}
