@@ -54,7 +54,7 @@ export function dispatchMenu({admin,allowed,owner,assigned}){
  dialog.onclose=()=>{dialog.remove();if(panel===dialog)panel=null}
  root.textContent='Loading Dispatch Planning…'
  dialog.append(close,root);document.body.append(dialog);dialog.showModal()
- try{const {openDispatchPlan}=await import('./jobstatus.js?v=vehicle-split1')
+ try{const {openDispatchPlan}=await import('./jobstatus.js?v=manager-groups2')
  if(dialog.open&&identity===owner)await openDispatchPlan(root,owner,admin)
  }catch(err){root.textContent='Dispatch Planning · '+err.message}
  }
