@@ -28,7 +28,7 @@ function progressOf(entries){
  
  return parts.join(' → ')||'Stage data unavailable'
 }
-function productionPlans(records,day,fg){
+function productionPlans(records,day,fg,asOf=day){
  if(!Array.isArray(records)||!records.some(r=>r?.data?.['WO No']))throw Error('Production App unavailable')
  const clean=v=>String(v??'').trim(),upper=v=>clean(v).toUpperCase()
  const dateOf=v=>{
@@ -38,7 +38,7 @@ function productionPlans(records,day,fg){
   const iso=[a.length===2?'20'+a:a,b.padStart(2,'0'),c.padStart(2,'0')].join('-')
   return Number.isFinite(Date.parse(iso))&&new Date(iso).toISOString().slice(0,10)===iso?iso:''
  }
- const start=new Date(Date.parse(day)-29*86400000).toISOString().slice(0,10)
+ const start=new Date(Date.parse(asOf)-29*86400000).toISOString().slice(0,10)
  const byWO=new Map(),groups=new Map()
  for(const j of fg.jobs||[]){
   const w=upper(j.wo);if(!w)continue
@@ -131,7 +131,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  <details ${typeof fetchDay==="function"?"open":"hidden"} style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
 <label>Verified FG closing <input type="date" id="closing"></label><button id="invoices">Check invoices</button>
 <small>From the day after verified closing through dispatch date. Item totals across customers. Freight excluded. Verify cancellations and returns. No stock deduction.</small>
-<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button id="editPlan">Edit Plan</button><button id="addPlan">+ Add Job</button><label>Saved dates <select id="past"></select></label><button id="comparePlan">Plan vs Actual</button><button id="resetPlan" style="background:#943d2e">Delete &amp; New Plan</button><button id="undoPlan">Restore deleted plan</button></div><div id="comparison" style="overflow:auto;max-height:420px"></div><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th>Dispatch Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th class="fgcheck">Remarks</th><th id="actionHeader">Edit</th></tr></thead><tbody id="rows"></tbody></table></div>`
+<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button id="editPlan">Edit Plan</button><button id="addPlan">+ Add Job</button><label>Select date <input type="date" id="calendar" value="${today}"></label><label>Saved plans <select id="past"></select></label><button id="comparePlan">Plan vs Actual</button><button id="resetPlan" style="background:#943d2e">Delete &amp; New Plan</button><button id="undoPlan">Restore deleted plan</button></div><div id="comparison" style="overflow:auto;max-height:420px"></div><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th>Dispatch Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th class="fgcheck">Remarks</th><th id="actionHeader">Edit</th></tr></thead><tbody id="rows"></tbody></table></div>`
  let plan,version=0,key,shown=[],day,verify=false
  $('back').onclick=back
  let comparisonId=0
@@ -139,7 +139,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  function datesMenu(){
  const prefix='starish.dispatch.qty2:'+owner+':'
  const days=Object.keys(localStorage).filter(k=>k.startsWith(prefix)&&/^\d{4}-\d\d-\d\d$/.test(k.slice(prefix.length))).filter(k=>{try{const p=JSON.parse(localStorage.getItem(k));return Object.values(p.mark||{}).some(m=>m.n>0)||Object.values(p.printFlags||{}).some(Boolean)}catch{return false}}).map(k=>k.slice(prefix.length)).sort().reverse()
- $('past').replaceChildren(new Option('Select date',''),...days.map(d=>new Option(d,d)))
+ $('past').replaceChildren(new Option('Open saved plan',''),...days.map(d=>new Option(d,d)))
  $('undoPlan').hidden=!localStorage.getItem('backup:'+key)
  }
  function save(keep=false){if(!keep)clearComparison();try{localStorage.setItem(key,JSON.stringify({...plan,rows:plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]||plan.source.startsWith('Imported')).map(x=>plan.source.startsWith('Imported')?x:[...x.slice(0,3),0,0,x[5],[],false])}));datesMenu();return true}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
@@ -345,12 +345,13 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  async function refresh(){
  const id=++version;$('load').disabled=true
- try{let d=await batches(fetchRows,day,(count,from,to)=>{$('source').textContent='Loading FG · '+count+'/30 days checked · '+from+' to '+to},()=>id===version&&host.isConnected).catch(err=>{if(!fetchProduction||plan.rows.length)throw err;return {jobs:[],old:[],days:0}});if(id!==version||!host.isConnected)return
+ const asOf=day<today?day:today
+ try{let d=await batches(fetchRows,asOf,(count,from,to)=>{$('source').textContent='Loading FG · '+count+'/30 days checked · '+from+' to '+to},()=>id===version&&host.isConnected).catch(err=>{if(!fetchProduction||plan.rows.length)throw err;return {jobs:[],old:[],days:0}});if(id!==version||!host.isConnected)return
  let status='Plan vs FG only. '
  if(fetchProduction){
   $('source').textContent='Checking Production App job cards…'
   try{
-   d=productionPlans(await fetchProduction(),day,d)
+   d=productionPlans(await fetchProduction(),day,d,asOf)
    status='Production App · '+d.appCount+' job cards + Plan vs FG. '
   }catch{
    if(id!==version||!host.isConnected)return
@@ -362,12 +363,12 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const rows=suggestions(d);$('source').textContent=plan.source
  if(!rows.length){$('source').textContent='No plans or FG returned for '+d.days+' days. '+plan.source;return}
  if(d.days<30&&plan.rows.length){$('source').textContent='FG timed out after '+d.days+' days. Saved review retained. '+plan.source;return}
- replace(rows,status+(!d.days?'FG unavailable · verify before dispatch. ':d.days<30?'Partial FG results. ':'')+'Production window · 30 days ending '+day+' + old FG. Includes zero-FG plans. Plan qty is not added to stock. Latest FG entry '+(d.fg_last||'unknown')+'. Checked '+new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST.')
+ replace(rows,status+(!d.days?'FG unavailable · verify before dispatch. ':d.days<30?'Partial FG results. ':'')+(day>today?'Advance plan for '+day+' · Production plans through '+day+' · FG checked through '+asOf:'Production window · 30 days ending '+day)+' + old FG. Includes zero-FG plans. Plan qty is not added to stock. Latest FG entry '+(d.fg_last||'unknown')+'. Checked '+new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST.')
  }catch(e){if(id===version)$('source').textContent='Refresh failed. '+e.message+' · '+plan.source}
  finally{if(id===version)$('load').disabled=false}
  }
  function openDay(){
- clearComparison();$('scope').value=$('customer').value=$('item').value='';verify=false; version++;$('load').disabled=false;day=$('day').value||today;$('day').value=day
+ clearComparison();$('scope').value=$('customer').value=$('item').value='';verify=false; version++;$('load').disabled=false;day=$('day').value||today;$('day').value=day;$('calendar').value=day
  resetInvoices()
  $('closing').value=localStorage.getItem('starish.cutoff:'+owner+day)||(day==='2026-12-17'?'2026-12-15':'')
  key='starish.dispatch.qty2:'+owner+':'+day
@@ -398,6 +399,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  $('comparePlan').onclick=async()=>{
  const box=$('comparison'),id=++comparisonId
+ if(day>today){box.textContent='Advance plan · Actual dispatch can be checked on '+day;return}
  if(!Object.values(plan.mark).some(m=>m.n>0)){box.textContent='No saved quantities for '+day+' in this browser.';return}
  box.textContent='Reading Job Status dispatch records…'
  try{
@@ -439,6 +441,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  localStorage.removeItem('backup:'+key);switchPlan(true)
  }
  $('scope').onchange=$('planDate').onchange=filter
+ $('calendar').onchange=()=>{if(!$('calendar').value){$('calendar').value=day;return}
+ if($('calendar').value!==day){$('day').value=$('calendar').value;openDay()}}
  $('day').onchange=openDay;$('load').onclick=refresh
  $('file').onchange=async e=>{
  const f=e.target.files[0];if(!f)return
