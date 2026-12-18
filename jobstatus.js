@@ -170,3 +170,11 @@ export function mountJobStatus(el){if(!el)return;root=el;root.classList.add('js-
  if(ls.get(CODE_KEY)&&ls.get(OWNER_KEY)!==sessTag()){ls.del(CODE_KEY);ls.del(CACHE_KEY);ls.del(OWNER_KEY);S.data=null;S.admin=null;S.view='';}
  if(!document.getElementById('jsCss')){const s=document.createElement('style');s.id='jsCss';s.textContent=CSS;document.head.appendChild(s);}
  draw();load(false);}
+
+// Isolated planning entry point. No job-status session or code is requested.
+export async function openDispatchPlan(host,owner,manager){
+ const m=await import('./dispatch-quantities.js?v=sql18a')
+ if(!host.isConnected)return
+ host.textContent=''
+ m.mount(host,owner,null,null,null,()=>rpc('pv3_list_jobs',{}),null,rpc,manager)
+}
