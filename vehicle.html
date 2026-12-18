@@ -299,7 +299,29 @@ async function load(){const c=$('#cust').value.trim(),q=$('#q').value.trim();S.c
   S.sel=new Set(Object.keys((S.loads[S.cust]||{}).items||{}).filter(k=>S.items.some(x=>x.code===k)));S.step='pick';
   $('#msg').textContent=S.items.length?S.items.length+' items'+(c?' for '+c:'')+(q?' matching "'+q+'"':'')+'. Tick the items going today, then press Next to enter qty.':'No item found'+(q?' for "'+q+'"':'')+(c?' for this customer':'')+'. Try a shorter word, or clear the customer box.';}
  catch(e){$('#msg').textContent='Could not load: '+e.message;}draw();}
-(async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];S.custs=c||[];$('#msg').textContent='Pick a customer to see the items sent to them, or search an item.';draw();loadSheetList();pullPlan();}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
+if(new URLSearchParams(location.search).has('suggestOnly')){
+ window.suggestDispatch=async groups=>{
+ S.veh=(await rpc('dsp_vehicles')||[]).filter(v=>v.l_ft>0&&v.w_ft>0&&v.h_ft>0&&pl(v)>0);
+ if(!S.veh.length)throw Error('No vehicles');
+ const result=[];
+ for(const [customer,items] of groups){
+ try{
+ const list=[],missing=[];
+ for(const [code,qty] of items){
+ const matches=code?(await rpc('dsp_items',{p_customer:null,p_q:code})||[]).filter(it=>String(it.code).trim().toUpperCase()===code):[];
+ if(matches.length!==1||!piece(matches[0]))missing.push(code||'item code missing');
+ else list.push({it:matches[0],qty});
+ }
+ if(missing.length){result.push(customer+' — Check item / dimensions · '+missing.join(', '));continue}
+ const {trucks}=plan(list);
+ const complete=list.every(x=>trucks.flatMap(t=>t.rows).reduce((n,r)=>n+(r.x.it===x.it?r.x.qty:0),0)===x.qty);
+ const ok=complete&&trucks.every(t=>!t.bad.length&&t.pct<=97&&t.wpct!=null&&t.wpct<=100);
+ result.push(customer+' — '+(ok?trucks.map(t=>t.v.name+' (~'+fmt(t.wt)+' kg)').join(' + '):'Check fit and payload in Vehicle Planner'));
+ }catch{result.push(customer+' — Unable to check vehicle. Retry.')}
+ }
+ return result;
+ };
+}else (async()=>{try{const [v,c]=await Promise.all([rpc('dsp_vehicles'),rpc('dsp_customers')]);S.veh=v||[];S.custs=c||[];$('#msg').textContent='Pick a customer to see the items sent to them, or search an item.';draw();loadSheetList();pullPlan();}catch(e){$('#msg').textContent='Could not load: '+e.message;}})();
 // install as app (Android / desktop Chrome); iPhone: Share > Add to Home Screen
 let instEvt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instEvt=e;$('#instBtn').style.display='inline-block';});
 $('#instBtn').onclick=async()=>{if(!instEvt)return;instEvt.prompt();await instEvt.userChoice;instEvt=null;$('#instBtn').style.display='none';};
