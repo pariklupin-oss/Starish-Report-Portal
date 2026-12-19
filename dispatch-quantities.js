@@ -116,7 +116,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  #back,#clear{background:#edf3f7;color:#16354b}label{display:inline-block;font-weight:600}small{display:block;color:#496476;margin:5px}
  table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:9px;border-bottom:1px solid #d8e4ea}tr:nth-child(even){background:#f2f8f7}th{background:#14334a;color:white;position:sticky;top:0}
  #grid{overflow:auto;max-height:58vh}td input[type=number]{width:85px}#tot{font-size:16px;font-weight:bold;padding:12px 0}#source{background:#fff5df;padding:10px;margin:9px 0}h2{margin:0 0 12px}
- #grid td{vertical-align:top}summary{cursor:pointer;color:#096b62;font-weight:600}#grid details{margin-top:5px;font-size:13px}#grid p{max-width:440px;margin:6px 0}#grid input:invalid{outline:2px solid #b74b22}#grid input[type=number]{background:#f3fbfa}#source{font-size:12px}#grid input[type=text]{width:135px}#grid small{display:block} </style>
+ #grid td{vertical-align:top}summary{cursor:pointer;color:#096b62;font-weight:600}#grid details{margin-top:5px;font-size:13px}#grid p{max-width:440px;margin:6px 0}#grid input:invalid{outline:2px solid #b74b22}#grid input[type=number]{background:#f3fbfa}#source{font-size:12px}#grid input[type=text]{width:135px}#grid small{display:block} [hidden]{display:none!important} #tools,#find,#find label,#tools label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}#find,#tools{gap:10px;padding:8px 0}#find{border-top:1px solid #d7e4e8}#find input{width:154px}#find #jcSearch,#find #codeSearch{width:115px}#tools button,#clear{margin:0}#more{padding:8px 0}#source{background:#f2f6f8;color:#47616d;padding:6px;margin:3px 0}#grid td{vertical-align:middle}#grid th{z-index:1}#grid td:nth-child(4){min-width:225px}#grid button{font-size:13px;padding:7px}#grid td:last-child button{color:#99422f;background:white}#grid input[type=number]{width:78px}#grid .stage{font-size:13px;color:#235f61;max-width:450px;line-height:1.5}#fleet{background:#edf7f4;border-radius:10px;padding:10px;margin-bottom:8px}#fleet div{display:flex;align-items:center;flex-wrap:wrap;gap:12px}#fleet b{min-width:240px}#fleet input{width:151px;text-transform:uppercase}#fleet span{color:#086a62}#tot{font-size:14px}#sqlMessage:empty{display:none}</style>
  <h2><button id="back">← Job Status</button> Dispatch Planning</h2><details id="difference" style="padding:12px;border:1px solid #b8d6cb;background:#f1faf6;margin-bottom:12px"></details>
  <label>Dispatch date <input type="date" id="day" value="${today}"></label>
  <button id="load">Refresh Plan + FG</button> <button id="verify">FG verification</button> <span id="vehicles"><button id="suggest">Suggest vehicles</button> <a href="./vehicle.html" target="_blank" rel="noopener">Vehicle Planner ↗</a></span> <details><summary>More filters</summary>
@@ -139,6 +139,47 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('verify').hidden=!manager
  $('loadSQL').hidden=$('saveSQL').hidden=!sql
  $('comparePlan').hidden=!readJobs&&!sql
+ const more=$('scope').closest('details'),tools=document.createElement('div'),find=document.createElement('div'),fleet=document.createElement('details')
+ more.id='more';more.querySelector('summary').textContent='Saved plans & more'
+ tools.id='tools';find.id='find';fleet.id='fleet';fleet.open=true
+ $('day').parentElement.before(tools,find,more)
+ tools.append($('day').parentElement,$('load'),$('editPlan'),$('addPlan'),$('loadSQL'),$('saveSQL'),$('print'),$('pdf'))
+ $('load').textContent='Refresh';$('editPlan').textContent='My plan';$('addPlan').textContent='Production list'
+ $('calendar').parentElement.hidden=true
+ $('item').placeholder='Name or size'
+ find.append($('planDate').parentElement,$('customer').parentElement,$('item').parentElement)
+ find.insertAdjacentHTML('beforeend','<label>Job card <input type="search" id="jcSearch" placeholder="JC / WO"></label><label>Item code <input type="search" id="codeSearch" placeholder="Code"></label>')
+ find.append($('clear'))
+ more.append($('verify'),$('csv'),$('past').parentElement,$('copyNext'),$('comparePlan'),$('resetPlan'),$('undoPlan'),$('vehicles'),$('guide').nextElementSibling)
+ $('guide').hidden=true;$('tot').after(fleet)
+ $('scope').options[0].text='Production + saved items'
+ $('scope').add(new Option('All items including FG','all'))
+ $('jcSearch').oninput=$('codeSearch').oninput=filter
+ const clearExtra=()=>{$('jcSearch').value=$('codeSearch').value=''}
+ let fleetSig='',timer,run=0,stockIndex=new Map()
+ const groupKey=(c,v)=>c+' · V'+v
+ function showFleet(){
+ const list=assigned(plan.rows.filter(x=>plan.mark[x[5]]?.n>0),true).filter(t=>t.v)
+ fleet.hidden=verify||!list.length
+ const sig=JSON.stringify([day,verify,list.map(t=>[t.key,t.x[5],t.qty])])
+ if(sig===fleetSig)return
+ fleetSig=sig;const token=++run;clearTimeout(timer);fleet.replaceChildren()
+ if(fleet.hidden)return
+ const groups=new Map(),targets=new Map()
+ for(const t of list){if(!groups.has(t.key))groups.set(t.key,[]);groups.get(t.key).push(t)}
+ const title=document.createElement('summary');title.textContent='Vehicle numbers · '+groups.size+' groups · same V1 within one customer travels together';fleet.append(title)
+ for(const [key,items] of groups){
+ const line=document.createElement('div'),b=document.createElement('b'),num=document.createElement('input'),type=document.createElement('span')
+ b.textContent=key+' · '+items.length+' items · Qty '+items.reduce((n,t)=>n+t.qty,0)
+ num.placeholder='Vehicle number';num.maxLength=20;num.value=plan.plates?.[key]||'';num.setAttribute('aria-label',key+' vehicle number')
+ num.oninput=()=>{plan.plates??={};plan.plates[key]=num.value.trim().toUpperCase();plan.approved='';save()}
+ type.textContent='Checking BOM…';targets.set(key,type);line.append(b,num,type);fleet.append(line)
+ }
+ timer=setTimeout(async()=>{if(!host.isConnected||token!==run)return
+ const loads=await suggestLoads(true,null,true).catch(()=>null)
+ if(token===run)for(const [k,t] of targets)t.textContent=loads?.get(k)||'Check BOM / retry refresh'
+ },650)
+ }
  let comparisonId=0
  function clearComparison(){comparisonId++;$('comparison').replaceChildren()}
  function datesMenu(){
@@ -262,11 +303,12 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('vehicles').append(result)
  let request=0
  $('suggest').onclick=()=>suggestLoads(false)
- async function suggestLoads(exporting,payload){
+ async function suggestLoads(exporting,payload,auto=false){
  const groups=new Map(),names=new Map(),routing=new Map()
- const selected=payload?plan.rows.filter(r=>plan.mark[r[5]]?.n>0):printRows()
+ const selected=payload||auto?plan.rows.filter(r=>plan.mark[r[5]]?.n>0):printRows()
  for(const {x,qty,v,key} of assigned(selected,exporting&&!payload)){
  if(exporting&&(!qty||!v))continue
+ if(auto&&root.querySelector('#grid input:invalid'))return new Map()
  if(!qty||root.querySelector('#grid input:invalid'))return alert('Enter a valid plan qty for every selected item.')
  const code=String(x[2]||'').trim().toUpperCase()
  if(!groups.has(key)){groups.set(key,new Map());names.set(key,new Map());routing.set(key,{customer:x[0],v})}
@@ -279,8 +321,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  frame.hidden=true;result.textContent='Checking selected loads by customer…'
  try{
  const ready=new Promise((resolve,reject)=>{frame.onload=resolve;frame.onerror=reject})
- frame.src='./vehicle.html?suggestOnly=1&v=7';root.append(frame)
- const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups,names,payload,routing)),new Promise((_,reject)=>setTimeout(reject,exporting&&!payload?6000:90000))])
+ frame.src='./vehicle.html?suggestOnly=1&v=8';root.append(frame)
+ const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups,names,payload,routing)),new Promise((_,reject)=>setTimeout(reject,exporting&&!payload&&!auto?20000:90000))])
  if(id===request)result.textContent=['Estimated per vehicle group · Verify dimensions and rated payload before loading.',...rows].join('\n')
  return new Map([...groups.keys()].map((c,i)=>[c,rows[i].slice(String(c).length+3)]))
  }catch{if(id===request)result.textContent='Suggestions unavailable. Open Vehicle Planner or retry.';return new Map()}
@@ -298,9 +340,10 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('print').disabled=$('pdf').disabled=blocked
  $('csv').disabled=blocked||pending.length>0
  const checked=marks.filter(d=>d.v!=null)
- $('tot').textContent=(pending.length?pending.length+' selected items will print as Vehicle pending with full plan qty. Complete vehicle splits before saving to SQL. ':broken?'Save to SQL requires vehicle assignments for all planned items. ':'')+shown.length+' shown · '+marks.length+' planned · Plan Qty '+marks.reduce((n,d)=>n+d.n,0)+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed '+plan.approved:'Draft')
+ showFleet()
+ $('tot').textContent=shown.length+' shown · '+marks.length+' planned · Qty '+marks.reduce((n,d)=>n+d.n,0).toLocaleString('en-IN')+(pending.length?' · '+pending.length+' need vehicle groups':'')+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed':'Draft')
  $('approve').hidden=!verify
- $('pdf').textContent=verify?'FG PDF':'PDF · Vehicle column'
+ $('pdf').textContent=verify?'FG PDF':'PDF'
  $('vehicles').hidden=verify;request++;result.textContent='';$('csv').textContent=verify?'FG CSV':'Plan CSV'
  }
 
@@ -314,21 +357,23 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  function filter(){
  const c=$('customer').value.trim().toLowerCase(),i=$('item').value.trim().toLowerCase()
  shown=[];plan.rows.forEach((x,j)=>{const scope=$('scope').value,date=$('planDate').value,has=!!x[6]?.length
- const ok=(!verify||plan.mark[x[5]]?.n>0)&&match(x,c,i)&&(!date||x[6]?.some(p=>p.date===date))&&(!scope||(scope==='mine'&&(plan.mark[x[5]]?.n>0||plan.printFlags?.[x[5]]))||(scope==='app'&&x[6]?.some(p=>p.origin?.startsWith('App')&&(!date||p.date===date)))||(scope==='plan'&&has)||(scope==='old'&&!has&&x[3]>0)||(scope==='stock'&&x[3]>0)||(scope==='check'&&has&&!x[3]));$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals();if(lines.length)displayInvoices()
+ const jc=$('jcSearch').value.trim().toLowerCase(),code=$('codeSearch').value.trim().toLowerCase()
+ const ok=(!code||x[2].toLowerCase().includes(code))&&(!jc||[jobCards(x),...(x[6]||[]).flatMap(p=>[p.jc,p.wo])].some(v=>String(v||'').toLowerCase().includes(jc)))&&(!verify||plan.mark[x[5]]?.n>0)&&match(x,c,i)&&(!date||x[6]?.some(p=>p.date===date))&&((!scope&&(has||plan.mark[x[5]]?.n>0))||scope==='all'||(scope==='mine'&&(plan.mark[x[5]]?.n>0||plan.printFlags?.[x[5]]))||(scope==='app'&&x[6]?.some(p=>p.origin?.startsWith('App')&&(!date||p.date===date)))||(scope==='plan'&&has)||(scope==='old'&&!has&&x[3]>0)||(scope==='stock'&&x[3]>0)||(scope==='check'&&has&&!x[3]));$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals();if(lines.length)displayInvoices()
  }
  function cards(x){
- const list=[...(x[6]||[])].filter(p=>p.jc&&p.jc!=='0'&&p.jc!=='-'&&(!p.date||p.date<=day)).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')))
+ const preferred=$('planDate').value
+ const list=[...(x[6]||[])].filter(p=>p.jc&&p.jc!=='0'&&p.jc!=='-'&&(!p.date||p.date<=day)).sort((a,b)=>Number(b.date===preferred)-Number(a.date===preferred)||String(b.date||'').localeCompare(String(a.date||'')))
  return [...new Set(list.map(p=>String(p.jc).trim()))]
  }
  function jobCards(x){const a=cards(x),picked=plan.card?.[x[5]]
- return picked||(a.length>1?a[0]+' (latest)':a[0]||'—')}
+ return picked||(a.length>1?a[0]+($('planDate').value?'':' (latest)'):a[0]||'—')}
  function cardCell(x){
  const a=cards(x)
- if(verify||a.length<2)return jobCards(x)
+ if(verify||a.length<2&&(!plan.card?.[x[5]]||!a.length||a.includes(plan.card[x[5]])))return jobCards(x)
  const sel=document.createElement('select')
- sel.add(new Option(a[0]+' (latest)',''))
+ sel.add(new Option(a[0]+($('planDate').value?'':' (latest)'),''))
  for(const jc of a)sel.add(new Option(jc+' · '+(x[6].find(p=>String(p.jc).trim()===jc)?.date||''),jc))
- sel.value=plan.card?.[x[5]]||''
+ const picked=plan.card?.[x[5]];if(picked&&!a.includes(picked))sel.add(new Option(picked+' · saved',picked));sel.value=picked||''
  sel.onchange=()=>{plan.card??={};plan.card[x[5]]=sel.value;plan.approved='';save();totals()}
  return sel
  }
@@ -340,8 +385,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('guide').textContent=verify?'Enter stock available for this plan. Zero means none available. Blank means not checked.':'Enter Plan Qty. Use Vehicle / Split Qty to assign V1, V2 or split a row. Groups restart for each customer.'
  root.querySelectorAll('.fgcheck').forEach(el=>el.hidden=!verify)
  $('source').textContent=plan.source
- const dates=[...new Set(plan.rows.flatMap(x=>(x[6]||[]).map(p=>p.date).filter(Boolean)))].sort().reverse()
- $('planDate').replaceChildren(new Option('All dates',''),...dates.map(v=>new Option(v,v)))
+ const priorDate=$('planDate').value; const dates=[...new Set(plan.rows.flatMap(x=>(x[6]||[]).map(p=>p.date).filter(Boolean)))].sort().reverse()
+ $('planDate').replaceChildren(new Option('All dates',''),...dates.map(v=>new Option(v,v)));if(dates.includes(priorDate))$('planDate').value=priorDate
  $('scope').value=previousScope
  $('names').replaceChildren(...[...new Set(plan.rows.map(x=>x[0]))].map(v=>new Option(v,v)))
  $('rows').replaceChildren()
@@ -357,19 +402,29 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  line('Entry pending does not establish physical status. Check the floor. Auto OQC / strapping excluded.')
  line('Recorded FG: '+(x[7]===false?'Unknown':q)+' · Check physical stock. Do not add production to FG.')
  for(const p of x[6]||[])line(planLabel({6:[p]})+' · '+(p.progress||'Stage data unavailable'))
- const item=document.createElement('div');item.textContent=code+' · '+name;if(verify)item.append(info);else item.textContent=name||code
+ const item=document.createElement('div');item.textContent=code+' · '+name
+ const stage=document.createElement('div');stage.className='stage'
+ function showStage(){
+ const jc=String(jobCards(x)).split(' ')[0],p=x[6]?.find(t=>String(t.jc)===jc)||(!x[6]?.some(t=>t.jc)?x[6]?.[0]:null)
+ const steps=(p?.progress||'').split(' → ').filter(Boolean)
+ const pending=steps.filter(s=>s.includes('Estimated balance')||s.includes('Entry pending')||s.includes('Partial')).map(s=>s.split(' — ')[0]+' · '+(s.split('Estimated balance ')[1]?'est. pending '+s.split('Estimated balance ')[1]:'entry pending / verify'))
+ stage.textContent='FG '+(x[7]?q.toLocaleString('en-IN'):'unknown')+'  |  '+(pending.join(' → ')||steps.at(-1)||'Stage unavailable')
+ stage.hidden=verify||!(n.value||n===root.activeElement)
+ }
+ const card=cardCell(x);if(card?.addEventListener)card.addEventListener('change',showStage)
+ n.onfocus=n.onblur=showStage;showStage();item.append(stage,info)
  const physical=document.createElement('select')
  for(const k of ['Not checked','Physically ready · Entry pending','Ready · Entry matched','Partly ready','Not ready'])physical.add(new Option(k,k))
  physical.value=d.physical||'Not checked'
  const gap=document.createElement('span')
  function update(){gap.textContent=v.value===''?'Pending':String(Number(n.value)-Number(v.value))}
  update()
- for(const value of [tick,cardCell(x),c,item,n,...(verify?[v,gap,physical,r]:[])])tr.insertCell().append(value)
+ for(const value of [tick,card,c,item,n,...(verify?[v,gap,physical,r]:[])])tr.insertCell().append(value)
  const split=document.createElement('button')
  function labelSplit(){
  const parts=partsOf(x)
  split.disabled=!parts.length;split.style.whiteSpace='nowrap'
- split.textContent=parts.length&&!parts[0][0]?'Choose vehicle':parts.length?(validSplit(parts,plan.mark[id].n)?parts.map(([v,q])=>'V'+v+' × '+q).join(' / '):'Fix split')+' · Edit':'Enter qty'
+ split.textContent=parts.length&&!parts[0][0]?'Choose group':parts.length?(validSplit(parts,plan.mark[id].n)?parts.map(([v,q])=>'V'+v+' × '+q).join(' / '):'Fix split')+' · Split':'Enter qty'
  }
  if(!verify){tr.insertCell().append(split);labelSplit();split.onclick=()=>allocate(x,labelSplit)}
  const remove=document.createElement('button')
@@ -387,11 +442,12 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  function edit(e){
  if(e.target===n){physical.value='Not checked';v.value='';tick.checked=n.value!=='';remember()}
  update()
+ if(!plan.mark[id]&&n.value&&cards(x).length){plan.card??={};plan.card[id]??=cards(x)[0]}
  const prior=plan.mark[id]?.parts
- const parts=prior?.length===1&&Number(n.value)>0?[[prior[0][0],Number(n.value)]]:prior
+ const parts=prior?.length===1&&Number(n.value)>0?[[prior[0][0],Number(n.value)]]:prior||(!plan.mark[id]&&Number(n.value)>0?[[1,Number(n.value)]]:null)
  if(n.value||r.value)plan.mark[id]={parts,physical:physical.value,n:n.validity.valid?Number(n.value):0,v:v.value!==''&&v.validity.valid?Number(v.value):null,r:r.value}
  else delete plan.mark[id]
- labelSplit()
+ labelSplit();showStage()
  plan.approved='';save();totals()
  }
  physical.onchange=n.oninput=v.oninput=r.oninput=edit
@@ -435,12 +491,14 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!fetchRows){
  try{
  const [prod,fg]=await Promise.allSettled([fetchProduction(),sql('dsp_items',{p_customer:null,p_q:null})])
- if(id!==version||!host.isConnected)return
+ if(id!==version||!host.isConnected)return;stockIndex=new Map();fleetSig=''
  let data={jobs:[],old:(Array.isArray(fg.value)?fg.value:[]).map(x=>({...x,model:x.name}))}
+ for(const it of data.old){const k=String(it.code||'').trim().toUpperCase();if(!k)continue;stockIndex.set(k,stockIndex.has(k)?null:it)}
  let note='Production unavailable. '
  try{data=productionPlans(prod.value,day,data,day<today?day:today);note='Production App · '+data.appCount+' job cards. '}catch{}
  if(!data.old.length)note+='FG list unavailable. '
  const rows=suggestions(data)
+ for(const row of rows){const it=stockIndex.get(row[2]);if(it&&it.stock!=null&&it.stock!==''&&Number.isFinite(+it.stock)){row[3]=+it.stock;row[7]=true}}
  if(rows.length)replace(rows,note+'Check current FG before loading.')
  else $('source').textContent=note+'No items returned. Retry refresh.'
  }catch(e){$('source').textContent=e.message}
@@ -511,6 +569,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  finally{btn.disabled=false}
  }
  function openDay(){
+ clearExtra();$('planDate').value='';fleetSig=''
  $('sqlMessage').textContent='';sqlBase=null;editNo++
  clearComparison();$('scope').value=$('customer').value=$('item').value='';verify=false; version++;$('load').disabled=false;day=$('day').value||today;$('day').value=day;$('calendar').value=day
  resetInvoices()
@@ -582,7 +641,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  group.items[code]=n
  const parts=partsOf(x)
  if(!validSplit(parts,n))throw Error('Fix vehicle split for '+name)
- group.meta[code]={customer,code,name,jc:jobCards(x),source:'dispatch-portal',parts}
+ group.meta[code]={customer,code,name,jc:jobCards(x),source:'dispatch-portal',parts,vehicleNumbers:parts.map(([v])=>plan.plates?.[groupKey(customer,v)]||'')}
  }
  return out
  }
@@ -593,7 +652,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!g?.items||Array.isArray(g.items))throw Error('Unknown plan format')
  for(const [code,n] of Object.entries(g.items)){
  if(!Number.isSafeInteger(+n)||+n<=0)throw Error('Check SQL quantity')
- rows.push([customer,code,+n,g.meta?.[code]?.name||code,g.meta?.[code]?.jc||'',g.meta?.[code]?.parts||null])
+ rows.push([customer,code,+n,g.meta?.[code]?.name||code,g.meta?.[code]?.jc||'',g.meta?.[code]?.parts||null,g.meta?.[code]?.vehicleNumbers||[]])
  }
  }
  return rows.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))
@@ -610,18 +669,19 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!write){
  if(!list.length){msg.textContent='No shared plan for '+date+'. Local draft unchanged.';return}
  if((Object.keys(plan.mark).length||printRows().length)&&!confirm('Open '+list.length+' SQL items for '+date+' and replace this local draft, including local FG checks?')){msg.textContent='Local draft retained.';return}
- const next={...plan,rows:[...plan.rows],card:{},mark:{},printFlags:{},approved:''}
- for(const [customer,code,n,name,jc,parts] of list){
+ const next={...plan,rows:[...plan.rows],plates:{},card:{},mark:{},printFlags:{},approved:''}
+ for(const [customer,code,n,name,jc,parts,nums] of list){
  if(parts&&!validSplit(parts,n))throw Error('Check saved vehicle split for '+code)
  const x=suggestions({jobs:[{customer,code,model:name}]})[0]
  if(next.mark[x[5]])throw Error('Duplicate item. Check customer names.')
  if(!next.rows.some(r=>r[5]===x[5]))next.rows.push(x)
+ parts?.forEach(([v],i)=>{if(nums[i])next.plates[groupKey(customer,v)]=String(nums[i])})
  next.mark[x[5]]={n,parts,v:null,r:'',physical:'Not checked'}
  if(jc&&jc!=='—')next.card[x[5]]=String(jc).replace(/ \(latest\)$/,'')
  }
  const before=plan;plan=next
  if(!save()){plan=before;return}
- sqlBase=base;switchPlan(true);msg.textContent='Opened SQL · '+date+' · '+list.length+' items';return
+ fleetSig='';sqlBase=base;switchPlan(true);msg.textContent='Opened SQL · '+date+' · '+list.length+' items';return
  }
  if(root.querySelector('#grid input:invalid'))throw Error('Check quantities first.')
  const out=packDay(),entries=unpackDay(out)
@@ -632,6 +692,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  msg.textContent='Calculating vehicles…'
  await suggestLoads(true,out)
  if(!current())return
+ for(const [c,g] of Object.entries(out))for(const t of g.trucks)t.vehicle_no=plan.plates?.[c+' · '+t.group]||''
  if(JSON.stringify(await read())!==base)throw Error('Shared plan changed. Reopen before saving.')
  if(!current())return
  await sql('dsp_dayplan_save',{p_date:date,p_day:out})
@@ -646,7 +707,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('saveSQL').onclick=()=>shared(true)
  $('loadSQL').onclick=()=>shared(false)
  function switchPlan(mine){
- verify=false;$('customer').value=$('item').value='';$('scope').value=mine?'mine':'';draw()
+ clearExtra();$('planDate').value=''; verify=false;$('customer').value=$('item').value='';$('scope').value=mine?'mine':'';draw()
  }
  $('editPlan').onclick=()=>switchPlan(true)
  $('addPlan').onclick=()=>{switchPlan(false);$('customer').focus()}
@@ -671,12 +732,12 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!save()){plan=before;return}
  localStorage.removeItem('backup:'+key);switchPlan(true)
  }
- $('scope').onchange=$('planDate').onchange=filter
+ $('scope').onchange=filter;$('planDate').onchange=draw
  $('calendar').onchange=()=>{if(!$('calendar').value){$('calendar').value=day;return}
  if($('calendar').value!==day){$('day').value=$('calendar').value;openDay()}}
  $('day').onchange=openDay;$('load').onclick=refresh
  $('customer').oninput=$('item').oninput=filter
- $('clear').onclick=()=>{$('scope').value=$('planDate').value='';$('customer').value=$('item').value='';filter()}
+ $('clear').onclick=()=>{clearExtra();$('scope').value=$('planDate').value='';$('customer').value=$('item').value='';filter()}
  $('approve').onclick=()=>{
  const selected=plan.rows.filter(x=>plan.mark[x[5]]?.n>0)
  if($('load').disabled)return alert('Wait for the FG refresh to finish.')
@@ -696,10 +757,10 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  return splitLines(chosen,loads)
  }
  function splitLines(chosen,loads){
- return assigned(chosen,true).map(({x,v,key,qty})=>[...values(x).slice(0,3),qty,v?'V'+v:qty?'Pending':'—',v?(loads?.get(key)||'Check in Vehicle Planner'):qty?'Vehicle pending':'—'])
+ return assigned(chosen,true).map(({x,v,key,qty})=>[...values(x).slice(0,3),qty,v?'V'+v+(plan.plates?.[key]?'\n'+plan.plates[key]:''):qty?'Pending':'—',v?(loads?.get(key)||'Check in Vehicle Planner'):qty?'Vehicle pending':'—'])
  }
  $('pdf').onclick=async()=>{
- const cols=verify?headers():['Customer Name','Item Name','Job Card No','Load Qty','Group','Suggested Vehicle'],chosen=printRows()
+ const cols=verify?headers():['Customer Name','Item Name','Job Card No','Load Qty','Group / No.','Suggested Vehicle'],chosen=printRows()
  if(!chosen.length)return
  try{
  const status=!verify?"Dispatch planning":plan.approved&&chosen.every(x=>plan.mark[x[5]]?.v!=null)?'Confirmed rows · '+plan.approved:'Draft for review'
@@ -710,7 +771,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }catch(e){alert('PDF export failed: '+e.message+'. Use Print selected and Save as PDF.')}
  }
  $('print').onclick=async()=>{
- const cols=verify?headers():['Customer Name','Item Name','Job Card No','Load Qty','Group','Suggested Vehicle'],chosen=printRows();if(!chosen.length)return alert('Tick at least one item to print.')
+ const cols=verify?headers():['Customer Name','Item Name','Job Card No','Load Qty','Group / No.','Suggested Vehicle'],chosen=printRows();if(!chosen.length)return alert('Tick at least one item to print.')
  const w=window.open('','_blank');if(!w)return alert('Allow print pop-ups for this portal.')
  const doc=w.document;doc.title='Dispatch '+day
  doc.body.textContent='Preparing plan…';const data=await sheet(chosen);if(w.closed)return;if(!data){doc.body.textContent='Selection changed. Print again.';return}doc.body.textContent=''
@@ -719,8 +780,17 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const title=doc.createElement('h2');title.textContent='STARISH  /  '+(verify?'FG verification':'Dispatch plan')+'  ·  '+day+'  /  '+data.length+' lines'
  const table=doc.createElement('table');doc.body.append(title,verify?'FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.':'Group numbers restart per customer. Count the suggested weight once per group.',table)
  const hr=table.createTHead().insertRow();for(const col of cols){const th=doc.createElement('th');th.textContent=col;hr.append(th)}
- const body=table.createTBody()
- for(const row of data){const tr=body.insertRow();row.forEach((v,i)=>tr.insertCell().textContent=v)}
+ let body,groupCell,last
+ for(const row of data){
+ const group=!verify&&/^V\d/.test(row[4])?JSON.stringify([row[0],row[4]]):null
+ const same=group&&group===last
+ if(!same){body=table.createTBody();body.style.breakInside='avoid'}
+ const tr=body.insertRow()
+ row.forEach((v,i)=>{if(i===4&&same){groupCell.rowSpan++;return}
+ const cell=tr.insertCell();cell.textContent=v
+ if(i===4&&group){groupCell=cell;cell.style.cssText='white-space:pre-line;text-align:center;vertical-align:middle;font-weight:bold;background:#e2f3ef'}})
+ last=group
+ }
  doc.body.append(doc.createElement('br'),'Dispatch in-charge ___________________    Time __________'+(verify?'    FG Manager _____________________':''));w.print()
  }
  $('csv').onclick=()=>{
@@ -750,7 +820,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
 export function dispatchPDF(day,cols,rows,stamp){
  const canvas=document.createElement('canvas');canvas.width=2526;canvas.height=1785
  const ctx=canvas.getContext('2d');ctx.scale(3,3)
- const navy='#15354a',green='#086a62',dispatch=cols.length<=6,edges=cols.length===6?[26,171,386,467,534,585,816]:cols.length===5?[26,185,418,506,616,816]:dispatch?[26,235,571,688,816]:[26,103,223,425,490,568,625,816]
+ const navy='#15354a',green='#086a62',dispatch=cols.length<=6,edges=cols.length===6?[26,171,375,453,516,620,816]:cols.length===5?[26,185,418,506,616,816]:dispatch?[26,235,571,688,816]:[26,103,223,425,490,568,625,816]
  function font(size,bold=false){ctx.font=(bold?'bold ':'')+size+'px Arial, sans-serif'}
  function label(s,x,y,color=navy){ctx.fillStyle=color;ctx.fillText(String(s),x,y)}
  function wrap(value,width){
@@ -769,7 +839,7 @@ export function dispatchPDF(day,cols,rows,stamp){
  const height=Math.max(31,12+11*Math.max(...cells.map(c=>c.length)))
  if(height>434)throw Error('Please shorten the note for row '+row[0])
  if(used+height>434){pages.push([]);used=0}
- pages.at(-1).push({cells,height});used+=height
+ pages.at(-1).push({cells,height,group:cols.length===6&&/^V\d/.test(row[4])?JSON.stringify([row[0],row[4]]):null});used+=height
  }
  let bytes=0;const parts=[],offsets=[0],enc=new TextEncoder()
  function add(v){const b=typeof v==='string'?enc.encode(v):v;parts.push(b);bytes+=b.length}
@@ -789,9 +859,19 @@ export function dispatchPDF(day,cols,rows,stamp){
  let y=100;font(9);ctx.strokeStyle='#b6cbd1';ctx.lineWidth=0.45
  page.forEach(({cells,height},index)=>{
  ctx.fillStyle=index%2?'#eff6f7':'white';ctx.fillRect(26,y,790,height)
- cells.forEach((lines,j)=>{ctx.strokeRect(edges[j],y,edges[j+1]-edges[j],height);lines.forEach((line,k)=>label(line,edges[j]+6,y+15+11*k))})
+ cells.forEach((lines,j)=>{if(j===4&&page[index].group)return;ctx.strokeRect(edges[j],y,edges[j+1]-edges[j],height);lines.forEach((line,k)=>label(line,edges[j]+6,y+15+11*k))})
  y+=height
  })
+ if(cols.length===6){
+ let top=100
+ for(let m=0;m<page.length;){
+ const first=page[m];let h=first.height,k=m+1
+ if(first.group){while(k<page.length&&page[k].group===first.group)h+=page[k++].height
+ ctx.fillStyle='#e2f3ef';ctx.fillRect(edges[4],top,edges[5]-edges[4],h);ctx.strokeRect(edges[4],top,edges[5]-edges[4],h)
+ first.cells[4].forEach((s,i)=>label(s,edges[4]+5,top+h/2+3+(i-(first.cells[4].length-1)/2)*11,green))}
+ top+=h;m=k
+ }
+ }
  font(10,true);label('Dispatch in-charge _________________________       Time ______________'+(dispatch?'':'       FG Manager _________________________'),26,565)
  const base=3+i*3
  obj(base);add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /XObject << /Sheet '+(base+2)+' 0 R >> >> /Contents '+(base+1)+' 0 R >>\nendobj\n')
