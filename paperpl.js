@@ -517,6 +517,11 @@ function matchedInvoice(map,j){
  if(!r||r.invalid||!r.qty)return null;
  return {rate:r.value/r.qty,qty:r.qty,days:r.days.size}
 }
+function ownerSpread(sale,cost){
+ if(!(sale>0)||!Number.isFinite(+sale)||!Number.isFinite(cost))return null;
+ const amount=sale-cost;
+ return {amount,percent:100*amount/sale}
+}
 function ownerMargin(p,c){
  if(!p.qty||p.missing)return {};
  if(!c?.finished||c.scope!==p.scope){const q=p.fg||p.qty;return {paper:p.paper/q,factory:p.paper/q+p.standard,estimated:true}}
@@ -865,11 +870,13 @@ function executive(xs,m){
  if(p.jobs.some(j=>j.pricing.fallback))tasks.push(msg('नवीनतम दर से अनुमान','Latest rate estimate')); if(p.invoice)tasks.push('Invoice · '+f(p.invoice.qty)+' pcs / '+p.invoice.days+' days');else if(c?.sell)tasks.push('Manual sale');else tasks.push('Invoice match pending');if(!c)tasks.push(p.fg?'OQC matched · confirm costs':'Boardline estimate · FG pending');else if(c.scope!==p.scope)tasks.push('WO / Qty बदली · खर्च दोबारा जाँचें');else if(!c.sell)tasks.push('बिक्री दर बाकी');if(p.missing)tasks.push('Rate / quantity / merged run जाँचें');
  if(v.low)tasks.push('Sales · मूल्य समीक्षा');if(p.max>3)tasks.push('BOM, design और deckle जाँचें');
  if(c?.moq&&p.min<+c.moq)tasks.push('MOQ से छोटा प्लान');if(c?.design)tasks.push(c.design);
- return [p.title,p.n,c?.scope===p.scope?f(c.finished)+' FG':p.fg?f(p.fg)+' OQC':f(p.qty)+' BL',f(p.extra),unit(v.paper),unit(v.estimated||(!c||c.scope!==p.scope)?p.standard:c?.basis==='custom'?c.custom:c?.basis==='standard'?p.standard:v.factory!=null?v.factory-v.paper:null),unit(v.factory),unit(v.cost),unit(p.invoice?.rate||c?.sell||null),v.margin==null?'—':pc(v.margin)+(v.low?' ↓':''),unit(v.price),(isFinite(p.min)?f(p.min):'—')+' / '+(c?.moq||'—'),tasks.join(' · ')||'निगरानी']
+ const sale=p.invoice?.rate||c?.sell||null;
+ const spread=cost=>{const r=ownerSpread(sale,cost);return r?'₹'+f(r.amount,2)+' ('+f(r.percent,2)+'%)':'—'};
+ return [p.title,p.n,c?.scope===p.scope?f(c.finished)+' FG':p.fg?f(p.fg)+' OQC':f(p.qty)+' BL',f(p.extra),unit(v.paper),unit(v.estimated||(!c||c.scope!==p.scope)?p.standard:c?.basis==='custom'?c.custom:c?.basis==='standard'?p.standard:v.factory!=null?v.factory-v.paper:null),unit(v.factory),unit(v.cost),unit(sale),spread(v.factory),spread(v.cost)+(v.low?' ↓':''),unit(v.price),(isFinite(p.min)?f(p.min):'—')+' / '+(c?.moq||'—'),tasks.join(' · ')||'निगरानी']
  });
  const done=month.ok.filter(j=>reels.has(j.wo)).length,priceMissing=month.ok.filter(j=>j.pricing?.parts&&!j.pricing.unit).length;
  $('[data-costinfo]').textContent=(lng.value==='en'?'Auto · reels ':'ऑटो · रील ')+done+' / '+month.ok.length+' WO · '+priceMissing+(lng.value==='en'?' missing grade rates · BL = Boardline estimate · OQC = matched output':' जॉब की दर बाकी · BL = बोर्डलाइन अनुमान · OQC = मिलान वाली मात्रा');
- if(grid.length)$('[data-products]').innerHTML='<h3>Customer और item की लागत · ₹ प्रति बॉक्स</h3><small>Factory cost = पेपर + Mfg ₹/box। FG Qty से पहले Boardline Qty पर अनुमान है। महीने की बदलती दरों का औसत उत्पादन मात्रा से लिया जाता है। Full cost में freight और sales/admin भी शामिल हैं। केवल मिलान वाले WO का अनुमान है। ↓ लक्ष्य से कम मार्जिन है। सुझाया भाव = कुल लागत ÷ (1 − लक्ष्य मार्जिन)।</small>'+table('Customer / Item|Jobs|Qty|Extra kg|Paper|Mfg ₹/box|Factory cost|Full cost|बिक्री|Margin|लक्ष्य भाव|न्यूनतम प्लान / MOQ|Owner action',grid);
+ if(grid.length)$('[data-products]').innerHTML='<h3>Customer और item की लागत · ₹ प्रति बॉक्स</h3><p>'+msg('फैक्टरी मार्जिन में भाड़ा और बिक्री/प्रशासन खर्च शामिल नहीं हैं। प्रतिशत बिक्री दर पर है।','Estimated factory margin excludes freight and sales/admin costs. Both percentages use the sale price.')+'</p><small>Factory cost = पेपर + Mfg ₹/box। FG Qty से पहले Boardline Qty पर अनुमान है। महीने की बदलती दरों का औसत उत्पादन मात्रा से लिया जाता है। Full cost में freight और sales/admin भी शामिल हैं। केवल मिलान वाले WO का अनुमान है। ↓ लक्ष्य से कम मार्जिन है। सुझाया भाव = कुल लागत ÷ (1 − लक्ष्य मार्जिन)।</small>'+table('Customer / Item|Jobs|Qty|Extra kg|Paper|Mfg ₹/box|Factory cost|Full cost|बिक्री|'+msg('अनुमानित फैक्टरी मार्जिन','Est. factory margin')+'|'+msg('पूरी लागत पर मार्जिन','Full cost margin')+'|लक्ष्य भाव|न्यूनतम प्लान / MOQ|Owner action',grid);
  out+='<h3>मालिक के निर्णय</h3>'+table('टीम|जाँच और निर्णय',[['Costing / Accounts','ग्राहक और आइटम की लागत में पेपर, conversion, freight और overhead मिलाएँ।'],['Planning','Item BOM के GSM, ply और kg/box को approved specification से मिलाएँ।'],['Sales','कम मार्जिन वाले आइटम का लक्ष्य भाव देखें। मंजूरी के बाद ही selling price बदलें।'],['Sales + Planning','छोटे ऑर्डर में setup खर्च देखकर MOQ तय करें। प्लान मात्रा को ग्राहक के PO से मिलाएँ।'],['Design + Boardline','Box size, UPS और deckle पर trim kg की तुलना करें। मंजूर गुणवत्ता बनाए रखते हुए trial करें।']])+'<p><small>दर, costing और action इस ब्राउज़र में सेव होते हैं। Verified बचत Accounts की दर्ज रकम है। इसे संभावित बचत में नहीं जोड़ा गया है।</small></p>';dec.innerHTML=out
 }
  function render(){
