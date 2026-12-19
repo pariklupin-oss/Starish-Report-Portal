@@ -333,7 +333,7 @@ function draw(){const r=S.root;if(!r||!r.isConnected)return;r.innerHTML=html();c
  r.querySelectorAll('[data-plbsave]').forEach(b=>b.onclick=()=>saveBom(b.dataset.plbsave,false));r.querySelectorAll('[data-plbclr]').forEach(b=>b.onclick=()=>saveBom(b.dataset.plbclr,true));
  r.querySelectorAll('[data-plbply]').forEach(i=>i.oninput=()=>{let t=0;r.querySelectorAll('[data-plbply]').forEach(x=>t+=Number(x.value||0));const e=r.querySelector('#plBTot');if(e)e.textContent='Total '+t.toFixed(3)+' kg/box';});}
 
-export function mountPaperPL(el,o){if(!el)return;S.root=el;el.classList.add('pl-root');o=o||{};
+export function mountPaperPL(el,o){if(!el)return;const parent=el;parent.replaceChildren();mountOwner(parent);el=document.createElement('div');parent.append(el);S.root=el;el.classList.add('pl-root');o=o||{};
  if(!document.getElementById('plCss')){const s=document.createElement('style');s.id='plCss';s.textContent=CSS;document.head.appendChild(s);}
  if(!S.to){const t=new Date();S.to=iso(new Date(t.getTime()-864e5));S.from=iso(new Date(t.getTime()-30*864e5));S.day=S.to;S.st='all';}
  /* Follow the portal's top From / To / Shift filter (Mukesh 14-12: 12-12 selected but 30 days shown) */
@@ -363,3 +363,95 @@ const CSS=`.pl-root{max-width:1500px}.pl-mbox{border:2px solid #1f4e78;border-ra
 .pl-red{color:#c0262d!important;font-weight:700}.pl-amber{color:#e65100!important;font-weight:700}.pl-green{color:#2e7d32!important;font-weight:700}.pl-empty{text-align:center;color:#6b7780;padding:20px}
 .pl-st{display:inline-block;font-size:11px;font-weight:700;border-radius:8px;padding:2px 8px;white-space:nowrap}.pl-good{background:#e7f6ee;color:#15803d}.pl-watch{background:#fff3e0;color:#c25e00}.pl-high{background:#fdecea;color:#c62828}.pl-check{background:#ede7f6;color:#5e35b1}.pl-grey{background:#eceff1;color:#546e7a}.pl-noerp{background:#e3f2fd;color:#1565c0}
 @media(max-width:700px){.pl-top h2{font-size:17px}.pl-bar label{flex:1}.pl-q{flex-basis:100%}}`;
+
+// Owner review: read existing SQL production months independently.
+function ownerCalc(d,m,end,rates){
+ const jobs=d.jobs||[],ok=jobs.filter(j=>CNTS.includes(j.status)),s=d.summary||{};
+ if(jobs.some(j=>!j.d||j.d.slice(0,7)!==m||j.d>end))throw Error('Outside requested month — verify SQL dates');
+ const days={},customers=new Map(),shifts=new Map();
+ let plan=0,used=0,cost=0,target=0,missing=0,first='',last='';
+ for(const j of jobs){if(!first||j.d<first)first=j.d;if(j.d>last)last=j.d}
+ for(const j of ok){
+ const p=+j.exp_kg,u=+j.act_kg,w=u-p;
+ if(!(p>0)||j.act_kg==null||!Number.isFinite(u)||u<0)throw Error('Invalid counted weights');
+ plan+=p;used+=u;
+ const k=Object.keys(rates).filter(k=>k<=j.d).sort().pop();
+ if(!k)missing++;else{cost+=w*rates[k];target+=(w-.03*p)*rates[k]}
+ days[j.d]=(days[j.d]||0)+w;
+ for(const [map,name] of [[customers,j.customer||'Unknown'],[shifts,j.shift||'Unknown']]){
+ let row=map.get(name)||{name,n:0,p:0,w:0};row.n++;row.p+=p;row.w+=w;map.set(name,row)}
+ }
+ const extra=used-plan,split=extra-num(s.rej_kg)-num(s.proc_kg)-num(s.gsm_kg);
+ return {jobs,ok,s,first,last,plan,used,extra,split,missing,cost,target,customers,shifts,days,
+ pct:plan?extra*100/plan:null,top:ok.filter(j=>+j.act_kg>+j.exp_kg).sort((a,b)=>(b.act_kg-b.exp_kg)-(a.act_kg-a.exp_kg)).slice(0,8),
+ mismatch:Math.abs(plan-num(s.exp_kg))>Math.max(1,ok.length*.51)||Math.abs(used-num(s.act_kg))>Math.max(1,ok.length*.51)};
+}
+function mountOwner(host){
+ const box=document.createElement('details');host.prepend(box);
+ box.className='om26';box.innerHTML=`<style>
+ .om26{margin:12px 0;background:white;color:#19374c;border:1px solid #c5d6df;border-radius:13px;overflow:hidden;font:14px/1.5 system-ui}
+ .om26 summary{background:#12364e;color:white;padding:15px;cursor:pointer;font-weight:700}
+ .om26 article{padding:15px}.om26 nav,.om26 .tiles{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+ .om26 button,.om26 input,.om26 select{background:white;border:1px solid #b5c8d3;color:#174963;padding:8px;border-radius:6px;font:inherit;max-width:100%}
+ .om26 button{cursor:pointer;font-weight:600}.om26 button:hover,.om26 .on{background:#096c65;color:white}
+ .om26 h3{margin:20px 0 7px;font-size:16px}.om26 .tiles div{background:#edf6f6;padding:12px;flex:1;min-width:130px;border-radius:9px}.om26 strong{display:block;font-size:21px}
+ .om26 section{overflow:auto}.om26 table{border-collapse:collapse;width:100%;font-size:13px}.om26 td,.om26 th{padding:7px;text-align:right;border-bottom:1px solid #dde7eb;white-space:nowrap}.om26 th{background:#e9f0f5;color:#18394d}.om26 :is(td,th):first-child{text-align:left}
+ .om26 .warn{color:#973710;background:#fff4de;padding:9px}.om26 small{color:#456278}
+ @media print{body:has(.om26[open]) *{visibility:hidden}body:has(.om26[open]) .om26,body:has(.om26[open]) .om26 *{visibility:visible}.om26[open]{position:absolute;top:0;left:0;width:100%;overflow:visible}.om26 nav,.om26 details,.om26 button{display:none!important}.om26 section{overflow:visible}.om26 td,.om26 th{font-size:9px;white-space:normal;padding:3px}.om26 tr{break-inside:avoid}}
+ </style><summary>Monthly Owner Analysis · Paper cost &amp; actions</summary><article>
+ <nav><select aria-label="Production month"></select><button class="on" data-refresh>Refresh SQL</button><button data-print>Print / PDF</button></nav>
+ <small>Both shifts · Production dates from April 2026 · Independent of the filters below. Current month to date.</small>
+ <details><summary>Daily paper rate · ₹/kg</summary><p>Enter a blended rate. It applies until the next change, including weekends. Estimates only, before scrap recovery. Saved in this browser only.</p>
+ <nav><input type="date" min="2026-04-01" aria-label="Effective date"><input type="number" placeholder="₹ / kg" min=".01" step=".01" aria-label="Rate"><button data-save>Save rate</button><button data-export>Export rates</button><label>Import rates <input type="file" accept=".json"></label></nav><div data-history></div></details>
+ <div data-trend></div><div data-body></div></article>`;
+ const $=s=>box.querySelector(s),sel=$('select'),date=$('[type=date]'),rate=$('[type=number]'),key='starish.paper.owner.rates.v1';
+ let today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date()),months=[],cache={},errors={};
+ for(let y=2026;y<=+today.slice(0,4);y++)for(let i=1;i<=12;i++){let m=y+'-'+String(i).padStart(2,'0');if(m>='2026-04'&&m<=today.slice(0,7))months.unshift(m)}
+ const label=m=>new Date(m+'-01T12:00:00').toLocaleString('en-IN',{month:'short',year:'numeric'});
+ sel.innerHTML=months.map(m=>'<option value="'+m+'">'+label(m)+'</option>').join('');date.max=date.value=today;
+ let rates={},busy=false;
+ const valid=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.entries(o).every(([k,v])=>/^\d{4}-\d\d-\d\d$/.test(k)&&k>='2026-04-01'&&k<=today&&new Date(k).toISOString().slice(0,10)===k&&Number.isFinite(v)&&v>0);
+ try{let o=JSON.parse(localStorage.getItem(key)||'{}');if(valid(o))rates=o}catch{}
+ const f=(v,n=1)=>v==null?'—':Number(v).toLocaleString('en-IN',{maximumFractionDigits:n}),t=v=>f(v/1000,3),pc=v=>v==null?'—':f(v)+'%',rs=v=>'₹'+f(v,0);
+ const table=(heads,rows)=>'<section><table><thead><tr>'+heads.split('|').map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></section>';
+ function save(o){try{if(!valid(o))throw Error();localStorage.setItem(key,JSON.stringify(o));rates=o;render()}catch{alert('Check dates, positive rates and browser storage.')}}
+ $('[data-save]').onclick=()=>{if(!date.value||!rate.value||!rate.checkValidity())return alert('Enter date and positive ₹/kg');if(!rates[date.value]||confirm('Replace rate for '+date.value+'?'))save({...rates,[date.value]:+rate.value})};
+ $('[data-export]').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(rates)],{type:'application/json'}));a.download='Starish-paper-rates.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
+ $('[type=file]').onchange=async e=>{try{let o=JSON.parse(await e.target.files[0].text());if(!valid(o))throw Error();if(confirm('Merge rates and overwrite matching dates?'))save({...rates,...o})}catch{alert('Invalid rate file')}e.target.value=''};
+ function render(){
+ const keys=Object.keys(rates).sort().reverse();
+ $('[data-history]').innerHTML=keys.map(k=>'<button data-key="'+k+'">'+k+' · ₹'+rates[k]+' ×</button>').join(' ')||'No rates saved. Add the earliest known effective date first.';
+ box.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>{if(confirm('Remove rate for '+b.dataset.key+'?')){let o={...rates};delete o[b.dataset.key];save(o)}});
+ const m=sel.value,body=$('[data-body]'),xs={};
+ for(let k of months)if(cache[k])try{xs[k]=ownerCalc(cache[k],k,today,rates)}catch(e){errors[k]=e.message}
+ const money=x=>!x.plan||x.missing||x.mismatch?'—':rs(Math.max(0,x.target));
+ $('[data-trend]').innerHTML='<h3>Monthly comparison '+(busy?'· updating…':'')+'</h3>'+table('Month|Counted / total|BOM t|ERP t|Extra t|Extra %|Above 3% · est.',months.map(k=>{let x=xs[k];return [label(k),!x?errors[k]?'Check source':'Pending':!x.jobs.length?'No records':x.ok.length+' / '+x.jobs.length,...(x?.plan?[t(x.plan),t(x.used),t(x.extra),pc(x.pct),money(x)]:['—','—','—','—','—'])]}));
+ const x=xs[m],d=cache[m];if(!x||!x.jobs.length){body.textContent=errors[m]||(!x?'Loading…':'No production records returned. Verify ERP history and SQL upload.');return}
+ const s=x.s,prev=xs[months[months.indexOf(m)+1]],rows=map=>Array.from(map.values()).sort((a,b)=>b.w-a.w).map(r=>[r.name,r.n,t(r.p),f(r.w),pc(100*r.w/r.p)]);
+ const card=(a,b)=>'<div>'+a+'<strong>'+esc(b)+'</strong></div>';
+ let h='<h3>'+label(m)+' · records '+esc(x.first)+' to '+esc(x.last)+'</h3><div class="tiles">'+card('Extra paper',x.plan?t(x.extra)+' t':'—')+card('Extra / BOM',pc(x.pct))+card('Gross variance',x.missing||x.mismatch||!x.plan?'—':rs(x.cost))+card('Above 3% · estimate',money(x))+'</div>';
+ if(x.missing)h+='<p class="warn">Rate missing for '+x.missing+' counted jobs. Add a rate on or before their production dates.</p>';
+ if(x.mismatch)h+='<p class="warn">SQL summary differs from job totals. Verify before costing.</p>';
+ if(x.pct!=null&&prev?.pct!=null)h+='<p>Change vs prior month · '+f(x.pct-prev.pct,2)+' percentage points</p>';
+ h+='<p>Counted '+x.ok.length+' / '+x.jobs.length+' · Merged '+num(s.merged)+' · Check booking '+num(s.check)+' · Missing BOM '+num(s.nobom)+' · No ERP paper '+num(s.noerp)+'</p>';
+ if(!x.plan){body.innerHTML=h+'No eligible jobs. Check BOM and ERP bookings.';return}
+ h+=table('Process kg|Rejection kg|GSM change kg|Unexplained kg',[[f(s.proc_kg),f(s.rej_kg),f(s.gsm_kg),f(x.split)]]);
+ if(Math.abs(x.split)>1)h+='<p class="warn">Reconcile the split with ERP balances before assigning losses.</p>';
+ h+='<h3>Priority actions</h3><ol>';
+ if(num(s.check)+num(s.noerp)+num(s.nobom))h+='<li>Store &amp; Planning · verify missing BOM, reel returns and consumption bookings.</li>';
+ if(x.top.length)h+='<li>Boardline · review WO '+esc(x.top[0].wo)+' first. Match trim, setup and rejected board with physical scrap.</li>';
+ h+='<li>Quality · check rejection causes. Planning · validate GSM substitutions against approved specifications.</li></ol>';
+ h+='<h3>Shifts</h3>'+table('Shift|Jobs|BOM t|Extra kg|Extra %',rows(x.shifts))+'<h3>Customers · highest extra kg</h3>'+table('Customer|Jobs|BOM t|Extra kg|Extra %',rows(x.customers).filter(r=>!r[3].startsWith('-')).slice(0,8));
+ h+='<h3>Jobs to investigate</h3>'+table('WO|Date|Customer|Extra kg|Reject kg|GSM kg|Process kg',x.top.map(j=>[j.wo,j.d,j.customer,f(j.act_kg-j.exp_kg),f(j.rej_kg),f(j.gsm_kg),f(j.proc_kg)]));
+ h+='<h3>GSM substitutions</h3>'+table('GSM|Jobs|Extra kg|GSM kg|Process %',(d.gsm||[]).map(r=>[GT[r.tag]||r.tag,f(r.wos),f(r.act_kg-r.exp_kg),f(r.gsm_kg),pc(r.proc_pct)]));
+ h+='<h3>Paper mills · compare similar grades</h3>'+table('Supplier|Plies|Used t|Process %|Review',(d.mills||[]).slice().sort((a,b)=>b.proc_pct-a.proc_pct).map(r=>[r.supplier,r.plies,t(r.kg),pc(r.proc_pct),r.plies<10?'Small sample':'Compare GSM / BF']));body.innerHTML=h+'<small>ERP actual minus BOM for counted jobs. Gross estimates use effective daily rates, excluding scrap recovery. Mill allocations do not establish cause.</small>';
+ }
+ async function refresh(){if(busy)return;const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date());if(now!==today){date.max=date.value=today=now;if(!months.includes(now.slice(0,7))){months.unshift(now.slice(0,7));sel.add(new Option(label(months[0]),months[0]),0);sel.selectedIndex=0}}busy=true;const first=sel.value;render();
+ try{for(const m of [first,...months.filter(k=>k!==first)]){
+ if(!box.isConnected||!box.open)break;
+ const end=new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).toISOString().slice(0,10);
+ delete errors[m];try{let d=await rpc('job_paper_pl',{p_from:m+'-01',p_to:end>today?today:end});if(!Array.isArray(d?.jobs))throw Error('Missing job data');cache[m]=d}catch(e){delete cache[m];errors[m]=e.message||'SQL unavailable'}render()
+ }}finally{busy=false;render()}}
+ sel.onchange=render;box.ontoggle=()=>{if(box.open)refresh()};$('[data-refresh]').onclick=refresh;$('[data-print]').onclick=()=>window.print();
+ const timer=setInterval(()=>{if(!box.isConnected)clearInterval(timer);else if(box.open&&!document.hidden)refresh()},900000);
+}
