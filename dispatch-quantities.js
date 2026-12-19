@@ -18,15 +18,17 @@ function progressOf(entries){
   s.done=s.done&&/^(closed|completed|finished)$/i.test(d['Process Status']||d['ERP Status']||'')
   stages.set(key,s)
  }
- let prev,parts=[]
+ let prev,parts=[],produced=0,pendingStage=""
  for(const s of [...stages.values()].sort((a,b)=>a.seq-b.seq)){
   const balance=s.done?0:Math.max(0,prev?prev.out-s.input:s.target-s.out)
+  if(s.saved)produced=s.out
+  if(!s.done&&!pendingStage&&(balance>0||s.partial||s.waiting||!s.saved))pendingStage=s.p
   const state=!s.saved?'Entry pending':s.partial||s.waiting?'Partial / check balance':'Entry saved'
   parts.push(s.p+' — '+state+' · Qty '+s.out.toLocaleString('en-IN')+(balance?' · Estimated balance '+balance.toLocaleString('en-IN'):'') )
   prev=s
  }
  
- return parts.join(' → ')||'Stage data unavailable'
+ return {progress:parts.join(' → ')||'Stage data unavailable',produced:parts.length?produced:null,pendingStage}
 }
 function productionPlans(records,day,fg,asOf=day){
  if(!Array.isArray(records)||!records.some(r=>r?.data?.['WO No']))throw Error('Production App unavailable')
@@ -71,7 +73,7 @@ function productionPlans(records,day,fg,asOf=day){
    if(month<start.slice(0,7)||month>day.slice(0,7))continue
   }
   if(ref)used.add(ref)
-  jobs.push({progress:progressOf(lots.get(lot)),wo:j.wo,jc:j.jc||ref?.jc,customer:ref?.customer||j.customer,model:j.model||ref?.model,code:j.code||ref?.code,plan:j.plan||ref?.plan,date,fg_now:ref?.fg_now,origin:planned?'App':date?'App · production date':'App · date missing'})
+  jobs.push({...progressOf(lots.get(lot)),wo:j.wo,jc:j.jc||ref?.jc,customer:ref?.customer||j.customer,model:j.model||ref?.model,code:j.code||ref?.code,plan:j.plan||ref?.plan,date,fg_now:ref?.fg_now,origin:planned?'App':date?'App · production date':'App · date missing'})
  }
  return {...fg,jobs:[...jobs,...(fg.jobs||[]).filter(x=>!used.has(x))],appCount:jobs.length}
 }
@@ -90,7 +92,7 @@ export function suggestions(d){
    const key=JSON.stringify([id,wo,jc,date,name,x.plan])
    if(!seen.has(key)){
     seen.add(key)
-    r[6].push({progress:x.progress,date,jc,wo,qty:Number(x.plan)||0,name,origin:x.origin||"Plan vs FG"})
+    r[6].push({produced:x.produced,pendingStage:x.pendingStage,progress:x.progress,date,jc,wo,qty:Number(x.plan)||0,name,origin:x.origin||"Plan vs FG"})
    }
    if(x.fg_now!=null&&x.fg_now!==''&&Number.isFinite(qty)){r[3]=Math.max(0,qty);r[7]=true}
   }else if(!r[7]){r[3]=qty;r[7]=true}
@@ -116,7 +118,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  #back,#clear{background:#edf3f7;color:#16354b}label{display:inline-block;font-weight:600}small{display:block;color:#496476;margin:5px}
  table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:9px;border-bottom:1px solid #d8e4ea}tr:nth-child(even){background:#f2f8f7}th{background:#14334a;color:white;position:sticky;top:0}
  #grid{overflow:auto;max-height:58vh}td input[type=number]{width:85px}#tot{font-size:16px;font-weight:bold;padding:12px 0}#source{background:#fff5df;padding:10px;margin:9px 0}h2{margin:0 0 12px}
- #grid td{vertical-align:top}summary{cursor:pointer;color:#096b62;font-weight:600}#grid details{margin-top:5px;font-size:13px}#grid p{max-width:440px;margin:6px 0}#grid input:invalid{outline:2px solid #b74b22}#grid input[type=number]{background:#f3fbfa}#source{font-size:12px}#grid input[type=text]{width:135px}#grid small{display:block} [hidden]{display:none!important} #tools,#find,#find label,#tools label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}#find,#tools{gap:10px;padding:8px 0}#find{border-top:1px solid #d7e4e8}#find input{width:154px}#find #jcSearch,#find #codeSearch{width:115px}#tools button,#clear{margin:0}#more{padding:8px 0}#source{background:#f2f6f8;color:#47616d;padding:6px;margin:3px 0}#grid td{vertical-align:middle}#grid th{z-index:1}#grid td:nth-child(4){min-width:225px}#grid button{font-size:13px;padding:7px}#grid td:last-child button{color:#99422f;background:white}#grid input[type=number]{width:78px}#grid .stage{font-size:13px;color:#235f61;max-width:450px;line-height:1.5}#fleet{background:#edf7f4;border-radius:10px;padding:10px;margin-bottom:8px}#fleet div{display:flex;align-items:center;flex-wrap:wrap;gap:12px}#fleet b{min-width:240px}#fleet input{width:151px;text-transform:uppercase}#fleet span{color:#086a62}#tot{font-size:14px}#sqlMessage:empty{display:none}</style>
+ #grid td{vertical-align:top}summary{cursor:pointer;color:#096b62;font-weight:600}#grid details{margin-top:5px;font-size:13px}#grid p{max-width:440px;margin:6px 0}#grid input:invalid{outline:2px solid #b74b22}#grid input[type=number]{background:#f3fbfa}#source{font-size:12px}#grid input[type=text]{width:135px}#grid small{display:block} [hidden]{display:none!important} #tools,#find,#find label,#tools label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}#find,#tools{gap:10px;padding:8px 0}#find{border-top:1px solid #d7e4e8}#find input{width:154px}#find #jcSearch,#find #codeSearch{width:115px}#tools button,#clear{margin:0}#more{padding:8px 0}#source{background:#f2f6f8;color:#47616d;padding:6px;margin:3px 0}#grid td{vertical-align:middle}#grid th{z-index:1}#grid td:nth-child(4){min-width:225px}#grid button{font-size:13px;padding:7px}#grid td:last-child button{color:#99422f;background:white}#grid input[type=number]{width:78px}#grid .stage{font-size:13px;color:#235f61;max-width:450px;line-height:1.5}#fleet{background:#edf7f4;border-radius:10px;padding:10px;margin-bottom:8px}#fleet div{display:flex;align-items:center;flex-wrap:wrap;gap:12px}#fleet b{min-width:240px}#fleet input{width:151px;text-transform:uppercase}#fleet span{color:#086a62}#tot{font-size:14px}#sqlMessage:empty{display:none}#grid .fgQty,#grid .prodQty{text-align:right;font-variant-numeric:tabular-nums;min-width:65px}#grid td.pendingName{color:#87510c;font-weight:600;min-width:110px}#grid.off-fgQty .fgQty,#grid.off-prodQty .prodQty,#grid.off-pendingName .pendingName{display:none}#columns{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#f0f6f6;border-radius:7px;padding:6px 12px;margin:4px 0}#columns label{cursor:pointer;font-weight:500}#columns input{vertical-align:middle;accent-color:#10675d}</style>
  <h2><button id="back">← Job Status</button> Dispatch Planning</h2><details id="difference" style="padding:12px;border:1px solid #b8d6cb;background:#f1faf6;margin-bottom:12px"></details>
  <label>Dispatch date <input type="date" id="day" value="${today}"></label>
  <button id="load">Refresh Plan + FG</button> <button id="verify">FG verification</button> <span id="vehicles"><button id="suggest">Suggest vehicles</button> <a href="./vehicle.html" target="_blank" rel="noopener">Vehicle Planner ↗</a></span> <details><summary>More filters</summary>
@@ -131,7 +133,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  <details ${typeof fetchDay==="function"?"open":"hidden"} style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
 <label>Verified FG closing <input type="date" id="closing"></label><button id="invoices">Check invoices</button>
 <small>From the day after verified closing through dispatch date. Item totals across customers. Freight excluded. Verify cancellations and returns. No stock deduction.</small>
-<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button id="copyNext">Copy to next day</button><button id="loadSQL">Open SQL plan</button><button id="saveSQL">Save to SQL</button><button id="editPlan">Edit Plan</button><button id="addPlan">+ Add Job</button><label>Select date <input type="date" id="calendar" value="${today}"></label><label>Saved plans <select id="past"></select></label><button id="comparePlan">Plan vs Actual</button><button id="resetPlan" style="background:#943d2e">Clear local draft</button><button id="undoPlan">Restore deleted plan</button></div><p id="sqlMessage" role="status"></p><div id="comparison" style="overflow:auto;max-height:420px"></div><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th>Dispatch Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th class="fgcheck">Remarks</th><th id="allocationHeader">Vehicle / Split Qty</th><th id="actionHeader">Edit</th></tr></thead><tbody id="rows"></tbody></table></div>`
+<div id="istatus"></div><div style="max-height:245px;overflow:auto"><table><thead><tr><th>Date</th><th>Item</th><th>Invoice</th><th>Customer</th><th>Qty</th><th>Review</th></tr></thead><tbody id="ilines"></tbody></table></div></details><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button id="copyNext">Copy to next day</button><button id="loadSQL">Open SQL plan</button><button id="saveSQL">Save to SQL</button><button id="editPlan">Edit Plan</button><button id="addPlan">+ Add Job</button><label>Select date <input type="date" id="calendar" value="${today}"></label><label>Saved plans <select id="past"></select></label><button id="comparePlan">Plan vs Actual</button><button id="resetPlan" style="background:#943d2e">Clear local draft</button><button id="undoPlan">Restore deleted plan</button></div><p id="sqlMessage" role="status"></p><div id="comparison" style="overflow:auto;max-height:420px"></div><div id="tot"></div><div id="grid"><table><thead><tr><th>Print</th><th>Job Card No</th><th>Customer</th><th>Item</th><th class="fgQty">FG Qty</th><th class="prodQty" title="Output at the furthest recorded production stage">Production Qty</th><th class="pendingName">Pending Stage</th><th>Dispatch Plan Qty</th><th class="fgcheck">FG Verified Qty</th><th class="fgcheck">Gap</th><th class="fgcheck">Physical check</th><th class="fgcheck">Remarks</th><th id="allocationHeader">Vehicle / Split Qty</th><th id="actionHeader">Edit</th></tr></thead><tbody id="rows"></tbody></table></div>`
  let sqlBase=null,editNo=0,plan,version=0,key,shown=[],day,verify=false
  $('back').onclick=back
  $('back').hidden=!back
@@ -155,6 +157,18 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('scope').options[0].text='Production + saved items'
  $('scope').add(new Option('All items including FG','all'))
  $('jcSearch').oninput=$('codeSearch').oninput=filter
+ const columns=document.createElement('div')
+ columns.id='columns';columns.textContent='Show columns'
+ find.after(columns)
+ const colDefs=[['fgQty','FG Qty'],['prodQty','Production Qty'],['pendingName','Pending Stage']]
+ for(const [cls,title] of colDefs){
+ const label=document.createElement('label'),toggle=document.createElement('input')
+ const pref='starish.dispatch.columns:'+owner+':'+cls
+ toggle.type='checkbox';toggle.checked=localStorage.getItem(pref)!=='hide'
+ const sync=()=>$('grid').classList.toggle('off-'+cls,!toggle.checked)
+ sync();toggle.onchange=()=>{sync();try{localStorage.setItem(pref,toggle.checked?'show':'hide')}catch{}}
+ label.append(toggle,' '+title);columns.append(label)
+ }
  const clearExtra=()=>{$('jcSearch').value=$('codeSearch').value=''}
  let fleetSig='',timer,run=0,stockIndex=new Map()
  const groupKey=(c,v)=>c+' · V'+v
@@ -416,23 +430,28 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  line('Recorded FG: '+(x[7]===false?'Unknown':q)+' · Check physical stock. Do not add production to FG.')
  for(const p of x[6]||[])line(planLabel({6:[p]})+' · '+(p.progress||'Stage data unavailable'))
  const item=document.createElement('div');item.textContent=code+' · '+name
- const stage=document.createElement('div');stage.className='stage'
+ const card=cardCell(x),metrics=colDefs.map(()=>document.createElement('span'))
  function showStage(){
- const jc=String(jobCards(x)).split(' ')[0],p=x[6]?.find(t=>String(t.jc)===jc)||(!x[6]?.some(t=>t.jc)?x[6]?.[0]:null)
- const steps=(p?.progress||'').split(' → ').filter(Boolean)
- const pending=steps.filter(s=>s.includes('Estimated balance')||s.includes('Entry pending')||s.includes('Partial')).map(s=>s.split(' — ')[0]+' · '+(s.split('Estimated balance ')[1]?'est. pending '+s.split('Estimated balance ')[1]:'entry pending / verify'))
- stage.textContent='FG '+(x[7]?q.toLocaleString('en-IN'):'unknown')+'  |  '+(pending.join(' → ')||steps.at(-1)||'Stage unavailable')
- stage.hidden=verify||!(n.value||n===root.activeElement)
+ const jc=String(jobCards(x)).split(' ')[0],jobs=x[6]||[]
+ const matches=jobs.filter(t=>String(t.jc)===jc||(!t.jc&&jobs.length===1))
+ const p=matches.find(t=>t.date===$('planDate').value&&t.produced!=null)||matches.find(t=>t.produced!=null)
+ metrics[0].textContent=x[7]?q.toLocaleString('en-IN'):'—'
+ metrics[1].textContent=p?p.produced.toLocaleString('en-IN'):'—'
+ metrics[2].textContent=p?.pendingStage||'—'
+ metrics[2].title=p?'No pending stage recorded':'Stage unavailable'
+ if(p?.pendingStage)metrics[2].title=p.pendingStage
  }
- const card=cardCell(x);if(card?.addEventListener)card.addEventListener('change',showStage)
- n.onfocus=n.onblur=showStage;showStage();item.append(stage,info)
+ if(card?.addEventListener)card.addEventListener('change',showStage)
+ showStage();item.append(info)
  const physical=document.createElement('select')
  for(const k of ['Not checked','Physically ready · Entry pending','Ready · Entry matched','Partly ready','Not ready'])physical.add(new Option(k,k))
  physical.value=d.physical||'Not checked'
  const gap=document.createElement('span')
  function update(){gap.textContent=v.value===''?'Pending':String(Number(n.value)-Number(v.value))}
  update()
- for(const value of [tick,card,c,item,n,...(verify?[v,gap,physical,r]:[])])tr.insertCell().append(value)
+ for(const value of [tick,card,c,item])tr.insertCell().append(value)
+ metrics.forEach((el,i)=>{const cell=tr.insertCell();cell.className=colDefs[i][0];cell.append(el)})
+ for(const value of [n,...(verify?[v,gap,physical,r]:[])])tr.insertCell().append(value)
  const split=document.createElement('button')
  function labelSplit(){
  const parts=partsOf(x)
