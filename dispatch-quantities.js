@@ -253,11 +253,14 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!n)return
  const dlg=document.createElement('dialog')
  dlg.style.cssText='max-width:min(94vw,560px);border:0;border-radius:14px;padding:24px;color:#16354b;box-shadow:0 8px 60px #16354b40'
- dlg.innerHTML='<h2>Choose vehicle / Split qty</h2><p></p><b></b><p>Choose V1, V2 or enter another number. Use the same number for items going together for this customer. Add a vehicle to split the quantity.</p><div></div><button type="button">+ Add vehicle</button><h3 role="status"></h3><footer><button>Apply</button> <button>Cancel</button></footer>'
+ dlg.innerHTML='<h2>Choose vehicle / Split qty</h2><p></p><b></b><p>Select the same group for items travelling together. Vehicle number applies to the whole customer group.</p><div></div><button type="button">+ Add vehicle</button><h3 role="status"></h3><footer><button>Apply</button> <button>Cancel</button></footer>'
  const area=dlg.querySelector('div'),[add,apply,cancel]=dlg.querySelectorAll('button')
  dlg.querySelector('p').textContent=x[0]+' · '+x[1]
  dlg.querySelector('b').textContent='Dispatch Plan Qty '+n
  const parts=partsOf(x).map(p=>p.slice())
+ const draft=new Map(),groups=new Set([1,2,3,...plan.rows.filter(r=>r[0]===x[0]).flatMap(r=>partsOf(r).map(t=>t[0])).filter(Boolean)])
+ function nextGroup(){let v=1;while(groups.has(v)||parts.some(p=>p[0]===v))v++;return v}
+ if(parts.length===1&&!parts[0][0])parts[0][0]=1
  function check(){
  const sum=parts.reduce((a,p)=>a+p[1],0),unique=new Set(parts.map(p=>p[0])).size===parts.length
  dlg.querySelector('h3').textContent='Assigned '+sum+' / '+n+' · '+(parts.some(p=>!p[0])?'Choose vehicle':!unique?'Duplicate vehicle':sum>n?'Excess '+(sum-n):sum<n?'Remaining '+(n-sum):validSplit(parts,n)?'Balanced':'Enter positive whole numbers')
@@ -268,19 +271,21 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  parts.forEach((p,i)=>{
  const line=document.createElement('div')
  line.style.cssText='display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0'
- for(const [j,label] of ['Vehicle V','Qty'].entries()){
- const input=document.createElement('input')
- input.type='number';input.min=1;input.step=1;input.style.width=j?'110px':'72px';input.value=p[j]||'';input.setAttribute('aria-label',label+' '+(i+1));if(!j)input.placeholder='No.'
- input.oninput=()=>{p[j]=Number(input.value);check()}
- line.append(label,input)
- if(!j){
- const choices=new Set([1,2,3,...plan.rows.filter(r=>r[0]===x[0]).flatMap(r=>partsOf(r).map(t=>t[0])).filter(Boolean)])
- for(const v of [...choices].sort((a,b)=>a-b)){
- const pick=document.createElement('button');pick.textContent='V'+v;pick.type='button'
- pick.style.cssText='padding:5px 9px;min-height:30px;'+(p[0]===v?'background:#15354a':'background:#e5f2ef;color:#14554f')
- pick.onclick=()=>{p[0]=v;paint()};line.append(pick)
- }
- }
+ const group=document.createElement('select'),plate=document.createElement('input'),qty=document.createElement('input')
+ group.setAttribute('aria-label','Vehicle group '+(i+1))
+ groups.add(p[0])
+ for(const v of [...groups].filter(Boolean).sort((a,b)=>a-b))group.add(new Option('V'+v,String(v)))
+ group.add(new Option('+ New group','new'));group.value=String(p[0])
+ group.onchange=()=>{p[0]=group.value==='new'?nextGroup():Number(group.value);paint()}
+ const k=groupKey(x[0],p[0])
+ plate.type='text';plate.inputMode='text';plate.placeholder='KA51AB7778';plate.maxLength=20;plate.autocomplete='off'
+ plate.style.cssText='width:145px;text-transform:uppercase';plate.setAttribute('aria-label','Vehicle number '+(i+1))
+ plate.value=draft.get(k)??plan.plates?.[k]??''
+ plate.oninput=()=>{const pos=plate.selectionStart;plate.value=plate.value.toUpperCase();plate.setSelectionRange(pos,pos);draft.set(k,plate.value.trim())}
+ qty.type='number';qty.min=1;qty.step=1;qty.value=p[1]||'';qty.style.width='84px';qty.setAttribute('aria-label','Qty '+(i+1))
+ qty.oninput=()=>{p[1]=Number(qty.value);check()}
+ for(const [name,el] of [['Group',group],['Vehicle Number',plate],['Qty',qty]]){
+ const label=document.createElement('label');label.style.display='grid';label.append(name,el);line.append(label)
  }
  const del=document.createElement('button');del.textContent='Remove';del.disabled=parts.length===1
  del.onclick=()=>{parts.splice(i,1);paint()}
@@ -288,10 +293,18 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  })
  check()
  }
- add.onclick=()=>{parts.push([0,Math.max(0,n-parts.reduce((a,p)=>a+p[1],0))]);paint()}
+ add.onclick=()=>{let v=1;while(parts.some(p=>p[0]===v))v++;parts.push([v,Math.max(0,n-parts.reduce((a,p)=>a+p[1],0))]);paint()}
  cancel.onclick=()=>dlg.close()
  apply.onclick=()=>{
  if(!validSplit(parts,n)||plan.mark[id]!==d||d.n!==n)return
+ const plates={...plan.plates}
+ for(const [v] of parts){
+ const k=groupKey(x[0],v)
+ if(!draft.has(k))continue
+ if(plates[k]&&plates[k]!==draft.get(k)&&!confirm('Change '+plates[k]+' to '+(draft.get(k)||'blank')+' for all items in '+k+'?'))return
+ plates[k]=draft.get(k)
+ }
+ plan.plates=plates;fleetSig=''
  d.parts=parts.sort((a,b)=>a[0]-b[0]);plan.approved='';save();button();totals();dlg.close()
  }
  dlg.onclose=()=>dlg.remove()
