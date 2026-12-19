@@ -381,8 +381,8 @@ function ownerCalc(d,m,end,rates){
  const p=+j.exp_kg,u=+j.act_kg,w=u-p;
  if(!(p>0)||j.act_kg==null||!Number.isFinite(u)||u<0)throw Error('Invalid counted weights');
  plan+=p;used+=u;
- const k=Object.keys(rates).filter(k=>k<=j.d).sort().pop();
- if(!k)missing++;else{cost+=w*rates[k];target+=(w-.03*p)*rates[k]}
+ j.pricing=gradePrice(j,rates);
+ if(!j.pricing.unit)missing++;else{cost+=w*j.pricing.unit;target+=(w-.03*p)*j.pricing.unit}
  days[j.d]=(days[j.d]||0)+w;
  for(const [map,name] of [[customers,j.customer||'Unknown'],[shifts,j.shift||'Unknown']]){
  let row=map.get(name)||{name,n:0,p:0,w:0};row.n++;row.p+=p;row.w+=w;map.set(name,row)}
@@ -391,8 +391,7 @@ function ownerCalc(d,m,end,rates){
  if(shiftOnly)for(const j of ss){
  const p=num(j.exp_kg),u=num(j.act_kg),w=u-p;plan+=p;used+=u;
  if(!first||j.d<first)first=j.d;if(j.d>last)last=j.d;
- const k=Object.keys(rates).filter(k=>k<=j.d).sort().pop();
- if(!k&&p)missing+=num(j.ok_wos)||1;else if(k){cost+=w*rates[k];target+=(w-.03*p)*rates[k]}
+ missing+=num(j.ok_wos)||1;
  const name=j.shift||'Unknown',row=shifts.get(name)||{name,n:0,p:0,w:0};row.n+=num(j.ok_wos);row.p+=p;row.w+=w;shifts.set(name,row)
  }
  const count=shiftOnly?sum(ss,'ok_wos'):ok.length,total=shiftOnly?sum(ss,'wos'):jobs.length;
@@ -425,12 +424,34 @@ function ownerSignal(j){
  if(c>0&&c>=a)return ['Higher GSM '+fmt(c)+' kg','Planning + Store','BOM, उपलब्ध GSM और मंजूरी जाँचें'];
  return ['Process '+fmt(a)+' kg','Boardline Incharge',num(j.full0)?'Zero balance वाली रील की वापसी जाँचें':'Trim, setup और splice का स्क्रैप तौलें']
 }
+function gradeName(b,s){
+ const bf=String(b??'').toUpperCase().replace(/BF|\s/g,'');
+ const shade=String(s??'').trim().toUpperCase().replace(/\s+/g,' ');
+ return /^\d+(\.\d+)?$/.test(bf)&&+bf>0&&shade&&!shade.includes('|')?Number(bf)+'|'+shade:''
+}
+function gradePrice(j,book){
+ const rows=book.reels.get(j.wo);
+ if(!rows?.length)return {error:'ERP reel details pending'};
+ const weight=rows.reduce((s,r)=>s+Number(r.kg),0);
+ if(!Number.isFinite(weight)||weight<=0||Math.abs(weight-j.act_kg)>.51||rows.some(r=>!(r.kg>0)))return {error:'ERP reel kg और WO kg मिलाएँ'};
+ let cost=0;const parts=[];
+ for(const row of rows){
+ const grade=gradeName(row.bf,row.shade),key=book.dates[grade]?.find(d=>d<=j.d);
+ const unit=key?book.rates[key+'|'+grade]:null;
+ parts.push({grade,kg:+row.kg,unit,key});if(unit)cost+=unit*row.kg;
+ }
+ if(parts.some(p=>!p.unit))return {parts,error:'BF / Shade rate missing'};
+ return {parts,cost,unit:cost/weight}
+}
+const factoryFields=[['glue','Starch, glue और chemicals'],['ink','Ink, stitching wire, strapping और packing'],['labour','Direct labour व OT'],['power','Power, boiler fuel और water'],['machine','Machine maintenance और depreciation'],['overhead','Factory rent, supervisor व अन्य factory overhead'],['outside','Job work / outsourced processing']];
 function ownerMargin(p,c){
- if(!p.qty||p.missing)return {};
- const paper=p.paper/p.qty;
- if(!c||!(c.sell>0)||!(c.other>=0)||!(c.goal>=0&&c.goal<100))return {paper};
- const cost=paper+c.other,margin=100*(c.sell-cost)/c.sell;
- return {paper,cost,margin,low:margin<c.goal,price:cost/(1-c.goal/100)}
+ if(!p.qty||p.missing||!c?.finished||c.scope!==p.scope)return {};
+ const paper=p.paper/c.finished;
+ const factory=paper+factoryFields.reduce((s,[k])=>s+c[k],0)/c.finished;
+ const cost=factory+(c.freight+c.admin)/c.finished;
+ if(!(c.sell>0))return {paper,factory,cost};
+ const margin=100*(c.sell-cost)/c.sell;
+ return {paper,factory,cost,margin,low:margin<c.goal,price:cost/(1-c.goal/100)}
 }
 function mountOwner(host){
  const box=document.createElement('details');host.prepend(box);
@@ -448,25 +469,57 @@ function mountOwner(host){
 @media print{.om26 .briefTools,.om26 dialog,.om26 [data-progress]{display:none!important}.om26 [data-decisions] section,.om26 [data-brief] section{max-height:none}.om26 [data-decisions] td,.om26 [data-brief] td{min-width:0}.om26 article{padding:0}.om26 h3{break-after:avoid}} </style><summary>Monthly Owner Analysis · Paper cost &amp; actions</summary><article>
  <nav><b>Month Selection</b><select aria-label="Production month"></select><button class="on" data-refresh>Refresh SQL</button><button data-print>Print / PDF</button></nav>
  <small>दोनों शिफ्ट · अप्रैल 2026 से · इस रिपोर्ट में महीना और दिन यहीं चुनें।</small>
- <details><summary>Daily Paper Rate · ₹/kg · दर दर्ज करें</summary><p>तारीख और औसत पेपर दर भरें। यही दर अगली तारीख वाली दर तक लागू रहेगी। रकम स्क्रैप रिकवरी से पहले का अनुमान है। दरें इसी ब्राउज़र में सेव होंगी।</p>
- <nav><input type="date" min="2026-04-01" aria-label="Effective date"><input type="number" placeholder="₹ / kg" min=".01" step=".01" aria-label="Rate"><button data-save>Save rate</button><button data-export>Export rates</button><label>Import rates <input type="file" accept=".json"></label></nav><div data-history></div></details>
- <small data-progress></small><div class="briefTools"><label>दिन की समीक्षा <input type="date" data-review min="2026-04-01"></label> <button data-yesterday>कल</button> <button data-action>Action दर्ज करें</button> <button data-product>Item costing</button></div>
+ <details><summary>Daily Paper Rate · BF + Shade · ₹/kg · दर दर्ज करें</summary><p>हर BF और Shade की अपनी दर है। 18 BF Natural और 18 BF Golden अलग भरें। उसी ग्रेड की नई दर आने तक पुरानी दर लागू रहेगी। पुरानी एकल दर इस्तेमाल नहीं होगी। रकम स्क्रैप रिकवरी से पहले का अनुमान है। दरें इसी ब्राउज़र में सेव होंगी।</p>
+ <nav><input type="date" min="2026-04-01" aria-label="Effective date"><label>BF <input data-bf inputmode="decimal" placeholder="18" size="6"></label><label>Shade <input data-shade list="paperShades26" placeholder="Natural" maxlength="70" size="16"></label><datalist id="paperShades26"><option>Natural</option><option>Golden</option></datalist><input type="number" placeholder="₹ / kg" min=".01" step=".01" aria-label="Rate"><button data-save>Save rate</button><button data-export>Export rates</button><label>Import rates <input type="file" accept=".json"></label></nav><div data-history></div></details>
+ <nav><button data-reels>Load month BF / Shade</button><button data-cancel-reels>Stop</button><small data-reelstatus></small></nav><small>दिन के जॉब अपने आप लोड होंगे। पूरे महीने के खर्च के लिए Load month BF / Shade चुनें।</small><small data-progress></small><div class="briefTools"><label>दिन की समीक्षा <input type="date" data-review min="2026-04-01"></label> <button data-yesterday>कल</button> <button data-action>Action दर्ज करें</button> <button data-product>Manufacturing Cost / Item</button></div>
 <div data-brief></div><div data-trend></div><div data-decisions></div>
 <details><summary>Production details · Shift, GSM, Mill और Job Cards</summary><div data-body></div></details>
 <dialog data-edit><form><h3 data-title></h3><label>चुनें<select required data-choice></select></label><div data-fields></div><p>यह जानकारी इसी ब्राउज़र में सेव होगी।</p><button class="on">Save</button> <button type="button" data-cancel>Cancel</button></form></dialog></article>`;
- const $=s=>box.querySelector(s),sel=$('select'),date=$('[type=date]'),rate=$('[type=number]'),key='starish.paper.owner.rates.v1';
+ const $=s=>box.querySelector(s),sel=$('select'),date=$('[type=date]'),rate=$('[type=number]'),key='starish.paper.owner.gradeRates.v2';
  let today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date()),months=[],cache={},errors={};
  for(let y=2026;y<=+today.slice(0,4);y++)for(let i=1;i<=12;i++){let m=y+'-'+String(i).padStart(2,'0');if(m>='2026-04'&&m<=today.slice(0,7))months.unshift(m)}
  const label=m=>new Date(m+'-01T12:00:00').toLocaleString('en-IN',{month:'short',year:'numeric'});
  sel.innerHTML=months.map(m=>'<option value="'+m+'">'+label(m)+'</option>').join('');date.max=date.value=today;
  let rates={},busy=false;
- const valid=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.entries(o).every(([k,v])=>/^\d{4}-\d\d-\d\d$/.test(k)&&k>='2026-04-01'&&k<=today&&new Date(k).toISOString().slice(0,10)===k&&Number.isFinite(v)&&v>0);
+ const valid=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.entries(o).every(([k,v])=>{const [d,b,s]=k.split('|');return /^\d{4}-\d\d-\d\d$/.test(d)&&d>='2026-04-01'&&d<=today&&new Date(d).toISOString().slice(0,10)===d&&s&&k===d+'|'+gradeName(b,s)&&Number.isFinite(v)&&v>0});
  try{let o=JSON.parse(localStorage.getItem(key)||'{}');if(valid(o))rates=o}catch{}
  const f=(v,n=1)=>v==null?'—':Number(v).toLocaleString('en-IN',{maximumFractionDigits:n}),t=v=>f(v/1000,3),pc=v=>v==null?'—':f(v)+'%',rs=v=>'₹'+f(v,0);
  const table=(heads,rows)=>'<section><table><thead><tr>'+heads.split('|').map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></section>';
  function save(o){try{if(!valid(o))throw Error();localStorage.setItem(key,JSON.stringify(o));rates=o;render()}catch{alert('Check dates, positive rates and browser storage.')}}
- $('[data-save]').onclick=()=>{if(!date.value||!rate.value||!rate.checkValidity())return alert('Enter date and positive ₹/kg');if(!rates[date.value]||confirm('Replace rate for '+date.value+'?'))save({...rates,[date.value]:+rate.value})};
- $('[data-export]').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(rates)],{type:'application/json'}));a.download='Starish-paper-rates.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
+const reels=new Map(),bf=$('[data-bf]'),shade=$('[data-shade]'),jobErrors=new Map();
+ let lastMonths={},fetching=false,version=0;
+ function pricing(){
+ const dates=Object.create(null);
+ for(const k of Object.keys(rates).sort().reverse()){const [d,b,s]=k.split('|');(dates[b+'|'+s]??=[]).push(d)}
+ return {dates,rates,reels}
+ }
+ async function readGrades(full=false){
+ if(fetching)return;
+ const x=lastMonths[sel.value];if(!x)return;
+ const queue=[...new Set(x.ok.filter(j=>j.wo&&(full||j.d===review.value)&&!reels.has(j.wo)&&(full||!jobErrors.has(j.wo))).map(j=>j.wo))];
+ if(!queue.length)return;
+ const gen=version,month=sel.value;fetching=true;$('[data-reels]').disabled=true;
+ let n=0,fail=0;
+ try{for(const wo of queue){
+ if(!box.isConnected||!box.open||gen!==version||month!==sel.value||fail>=2)break;
+ $('[data-reelstatus]').textContent='ERP reels · '+(++n)+' / '+queue.length;
+ try{
+ const res=await rpc1('rc_job_reels',{p_wo:wo});
+ if(gen!==version)break;
+ if(!Array.isArray(res?.reels)||!res.reels.length){jobErrors.set(wo,'No ERP reels');continue}
+ reels.set(wo,res.reels.map(({bf,shade,kg})=>({bf,shade,kg})));jobErrors.delete(wo);fail=0;
+ }catch(e){jobErrors.set(wo,'ERP unavailable');fail++}
+ if(fail>=2)for(const pending of queue.slice(n))jobErrors.set(pending,'Retry month');if(n%20===0)render()
+ }}finally{fetching=false;$('[data-reelstatus]').textContent=fail>=2?'ERP busy · retry later':'';render()}
+ }
+ $('[data-reels]').onclick=()=>readGrades(true);
+ $('[data-cancel-reels]').onclick=()=>{version++};
+ $('[data-save]').onclick=()=>{
+ const g=gradeName(bf.value,shade.value);
+ if(!g||!date.value||!date.checkValidity()||!rate.value||!rate.checkValidity())return alert('Effective date, BF, Shade और ₹/kg भरें।');
+ const k=date.value+'|'+g;if(!rates[k]||confirm('Replace '+k+'?')){save({...rates,[k]:+rate.value});rate.value='';shade.focus()}
+ };
+ $('[data-export]').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(rates)],{type:'application/json'}));a.download='Starish-BF-Shade-rates.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
  $('[type=file]').onchange=async e=>{try{let o=JSON.parse(await e.target.files[0].text());if(!valid(o))throw Error();if(confirm('Merge rates and overwrite matching dates?'))save({...rates,...o})}catch{alert('Invalid rate file')}e.target.value=''};
 const review=$('[data-review]'),modal=$('[data-edit]'),choice=$('[data-choice]'),form=modal.querySelector('form');
  const yesterday=()=>new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
@@ -483,12 +536,12 @@ const review=$('[data-review]'),modal=$('[data-edit]'),choice=$('[data-choice]')
  const input=(n,label,type='text',required=true,other='')=>'<label>'+label+'<input name="'+n+'" type="'+type+'" '+(required?'required ':'')+other+' value="'+esc(v[n]??'')+'"></label>';
  const price=(n,label,more='min="0"')=>input(n,label,'number',true,'step="0.01" '+more);
  $('[data-fields]').innerHTML=isJob?'<p>'+esc(row.tip)+'</p>'+input('person','जिम्मेदार व्यक्ति या विभाग')+input('due','काम पूरा करने की तारीख','date')+input('cause','जाँच में मिला कारण', 'text',false)+input('action','सुधार की कार्रवाई')+'<label>Status<select name="stage">'+['Open','In progress','Closed','Verified'].map(k=>'<option '+(v.stage===k?'selected':'')+'>'+k+'</option>').join('')+'</select></label><small>Verified करने पर समान आइटम का बाद का WO, वित्तीय जाँच का संदर्भ और वास्तविक शुद्ध बचत भरें। बढ़ा खर्च ऋणात्मक डालें।</small>'+input('after','सुधार के बाद का WO (पूरा नंबर)','text',false)+input('done','बचत सत्यापन की तारीख','date',false,'max="'+today+'" min="'+row.job.d+'"')+input('net','Accounts द्वारा जाँची गई शुद्ध बचत ₹','number',false,'step="0.01"')+input('proof','Accounts reference और जाँचकर्ता','text',false):
- '<small>चुने हुए महीने की औसत दर प्रति बॉक्स भरें। बाकी लागत में conversion, freight और overhead शामिल करें।</small>'+price('sell','Net selling price ₹/box','min="0.01"')+price('other','पेपर के अलावा पूरी लागत ₹/box')+price('goal','न्यूनतम margin %','min="0" max="99.99"')+input('moq','स्वीकृत MOQ (बॉक्स)','number',false,'min="1" step="1"')+input('design','BOM, box design और deckle review का निर्णय','text',false)
+ '<p class="note">'+row.n+' WO · Boardline '+f(row.qty)+' · Paper '+(row.missing?'BF / Shade या WO मिलान बाकी':rs(row.paper))+'</p><small>सिर्फ इस आइटम के नीचे दिए गए WO से बने बिक्री योग्य बॉक्स और उन्हीं का कुल खर्च ₹ में भरें। जो खर्च लागू नहीं है उसमें 0 भरें। एक खर्च दो बार न जोड़ें।</small>'+'<details><summary>WO सूची · '+row.n+'</summary>'+table('WO|Boardline Qty|Paper kg',row.refs.map(v=>v.split(':')))+'</details>'+input('finished','Finished good boxes · Qty','number',true,'min="1" step="1"')+factoryFields.map(([n,t])=>price(n,t+' ₹')).join('')+'<h3>बिक्री और अन्य खर्च</h3>'+price('freight','Dispatch / freight कुल ₹')+price('admin','Sales व administration कुल ₹')+input('sell','Net selling price ₹/box (वैकल्पिक)','number',false,'min="0.01" step="0.01"')+price('goal','न्यूनतम margin %','min="0" max="99.99"')+input('moq','स्वीकृत MOQ (बॉक्स)','number',false,'min="1" step="1"')+input('design','BOM, box design और deckle review का निर्णय','text',false)
  };
  function edit(kind){
  mode=kind;options=kind==='actions'?available:products;
  if(!options.length)return alert('पहले उस महीने का डेटा लोड करें जिसमें जॉब उपलब्ध हैं।');
- $('[data-title]').textContent=kind==='actions'?'Owner Action Report':'Customer & item costing · '+label(sel.value);
+ $('[data-title]').textContent=kind==='actions'?'Owner Action Report':'Manufacturing Cost · '+label(sel.value);
  choice.innerHTML=options.map((r,i)=>'<option value="'+i+'">'+esc(r.title)+'</option>').join('');fields();modal.showModal()
  }
  choice.onchange=fields;$('[data-cancel]').onclick=()=>modal.close();$('[data-action]').onclick=()=>edit('actions');$('[data-product]').onclick=()=>edit('items');
@@ -505,24 +558,28 @@ const review=$('[data-review]'),modal=$('[data-edit]'),choice=$('[data-choice]')
  v.net=Number(v.net)
  }
  v.wo=row.job.wo;v.date=row.job.d;v.customer=row.job.customer;
- }else for(const n of ['sell','other','goal'])v[n]=Number(v[n]);
+ }else{
+ for(const n of ['finished','freight','admin','goal',...factoryFields.map(r=>r[0])])v[n]=Number(v[n]);
+ if(v.sell!=='')v.sell=Number(v.sell);v.scope=row.scope
+ }
  const next={...ledger,[mode]:{...ledger[mode],[row.id]:v}};
  try{localStorage.setItem(ledgerKey,JSON.stringify(next))}catch{return alert('Browser storage unavailable')};ledger=next;modal.close();render()
  };
 function executive(xs,m){
  const day=review.value,month=xs[m],daily=xs[day.slice(0,7)],brief=$('[data-brief]'),dec=$('[data-decisions]');
- const rateFor=d=>rates[Object.keys(rates).filter(k=>k<=d).sort().pop()],r=rateFor(day);
+ const rateFor=j=>j.pricing?.unit;
  const sum=(a,fn)=>a.reduce((s,j)=>s+fn(j),0),gap=j=>num(j.act_kg)-num(j.exp_kg);
  const jobs=daily?.jobs.filter(j=>j.d===day)||[],good=daily?.ok.filter(j=>j.d===day)||[],pos=good.filter(j=>gap(j)>0).sort((a,b)=>gap(b)-gap(a));
  const extra=sum(pos,gap),net=sum(good,gap),verified=Object.values(ledger.actions).filter(a=>a.stage==='Verified'&&a.done.slice(0,7)===m);
  const tile=(a,b,c)=>'<div>'+esc(a)+'<strong>'+esc(b)+'</strong><small>'+esc(c)+'</small></div>';
- const dayMoney=v=>r&&good.length&&!daily.mismatch?rs(v*r):'—';
- const actionRow=j=>{const [why,dept,task]=ownerSignal(j),a=actionFor(j);return [j.wo+' · '+(j.shift||'—'),j.customer+' · '+item(j),f(gap(j))+' kg',dayMoney(gap(j)),a?.cause||why,a?.person||dept,a?.action||task,a?.stage||'जाँच बाकी']};
+ const dayMoney=list=>good.length&&!daily.mismatch&&list.every(rateFor)?rs(sum(list,j=>gap(j)*rateFor(j))):'—';
+ const r=good.length&&good.every(rateFor)&&sum(good,j=>+j.act_kg)>0?sum(good,j=>j.pricing.cost)/sum(good,j=>+j.act_kg):null;
+ const actionRow=j=>{const [why,dept,task]=ownerSignal(j),a=actionFor(j);return [j.wo+' · '+(j.shift||'—'),j.customer+' · '+item(j),f(gap(j))+' kg',dayMoney([j]),a?.cause||why,a?.person||dept,a?.action||task,a?.stage||'जाँच बाकी']};
  let h='<h2>'+(day===yesterday()?'कल की रिपोर्ट':'दिन की रिपोर्ट')+' · '+esc(dmy(day))+'</h2>';
  if(!daily||!good.length)h+='<p class="warn">'+esc(!daily?(errors[day.slice(0,7)]||'डेटा लोड हो रहा है'):!jobs.length?'इस तारीख की कोई एंट्री नहीं मिली।':jobs.length+' जॉब मिले। BOM और ERP मिलान के बिना खर्च नहीं निकाला जा सकता।')+'</p>';
  else{
- h+='<div class="tiles">'+tile('अधिक पेपर वाले जॉब · अनुमान',dayMoney(extra),f(extra)+' kg · '+pos.length+' WO')+tile('कम खपत घटाकर शुद्ध अंतर',dayMoney(net),f(net)+' kg vs BOM')+tile('गणना में शामिल',good.length+' / '+jobs.length,'उत्पादन के दोनों शिफ्ट')+tile('लागू पेपर दर',r?'₹'+f(r,2)+'/kg':'दर भरें','Daily paper rate')+'</div>';
- if(!r)h+='<p class="warn">रुपये में खर्च देखने के लिए ऊपर Daily paper rate में '+esc(dmy(day))+' या उससे पहले की लागू दर भरें।</p>';
+ h+='<div class="tiles">'+tile('अधिक पेपर वाले जॉब · अनुमान',dayMoney(pos),f(extra)+' kg · '+pos.length+' WO')+tile('कम खपत घटाकर शुद्ध अंतर',dayMoney(good),f(net)+' kg vs BOM')+tile('गणना में शामिल',good.length+' / '+jobs.length,'उत्पादन के दोनों शिफ्ट')+tile('भारित औसत दर',r?'₹'+f(r,2)+'/kg':'जाँच बाकी','BF × Shade')+'</div>';
+ if(!r)h+='<p class="warn">हर रील का BF, Shade, वजन और लागू दर मिलने पर रकम दिखेगी। नीचे ग्रेड की सूची देखें।</p>';
  if(daily.mismatch)h+='<p class="warn">जॉब और SQL के कुल में अंतर है। रुपये का अनुमान रोका गया है।</p>';
  if(pos.length){const j=pos[0],sig=ownerSignal(j),act=actionFor(j);
  h+='<p class="note"><b>पहले WO '+esc(j.wo)+' देखें</b> · '+esc(j.customer)+' · '+f(gap(j))+' kg अधिक। '+esc(act?.cause||sig[0])+'। <b>'+esc(act?.person||sig[1])+'</b> — '+esc(act?.action||sig[2])+'</p>'+table('Job / Shift|Customer / Item|अतिरिक्त|अनुमान ₹|संकेत / कारण|जिम्मेदारी|कार्रवाई|स्थिति',pos.map(actionRow))+'<small>जाँच से पहले कारण और विभाग सुझाव हैं। अनुमान में स्क्रैप की बिक्री नहीं घटाई गई है।</small>'}
@@ -532,7 +589,18 @@ function executive(xs,m){
  if(gaps.length)h+='<p class="warn">'+gaps.length+' जॉब का मिलान बाकी है। इनके खर्च का अनुमान शामिल नहीं है।</p><details><summary>कौन से जॉब और किसकी जिम्मेदारी?</summary>'+table('WO|Customer|Reason|Team',gaps.map(j=>[j.wo,j.customer,j.status,j.status==='NO BOM'?'Planning':'Store / ERP']))+'</details>';
  h+='<h2>'+label(m)+' · बचत और खर्च</h2><div class="tiles">'+tile('3% लक्ष्य तक संभावित बचत',month?.plan&&!month.missing&&!month.mismatch?rs(Math.max(0,month.target)):'—',month?.plan?f(Math.max(0,month.extra-.03*month.plan))+' kg लक्ष्य से ऊपर':'गणना उपलब्ध नहीं')+tile('दर्ज शुद्ध बचत',verified.length?rs(sum(verified,a=>a.net)):'सत्यापन बाकी',verified.length+' Accounts references · सत्यापन माह')+tile('महीने का अंतर',month?.plan?pc(month.pct):'—',month?.plan?t(month.extra)+' t · '+month.count+' / '+month.total+' जॉब':'BOM / ERP जाँचें')+'</div>';
  if(month?.plan&&Math.abs(month.split)>1)h+='<p class="warn">कारणों का जोड़ और कुल अतिरिक्त पेपर '+f(Math.abs(month.split))+' kg से अलग हैं। विभाग की जिम्मेदारी तय करने से पहले मिलान करें।</p>';
- if(month?.missing)h+='<small>'+month.missing+' जॉब की दर नहीं मिली। संभावित बचत अभी नहीं जोड़ी गई है।</small>';
+ if(month?.missing)h+='<small>'+month.missing+' जॉब की रील या दर का मिलान बाकी है। संभावित बचत अधूरी होने पर नहीं दिखाई जाती।</small>';
+ if(month?.ok.length){
+ const totals=new Map(),problems=[];
+ for(const j of month.ok){
+ if(!j.pricing.parts){if(reels.has(j.wo)||jobErrors.has(j.wo))problems.push([j.wo,jobErrors.get(j.wo)||j.pricing.error]);continue}
+ for(const p of j.pricing.parts){
+ const key=JSON.stringify([p.grade,p.key]),row=totals.get(key)||{g:p.grade,from:j.d,kg:0,unit:p.unit,key:p.key};row.kg+=p.kg;if(j.d<row.from)row.from=j.d;totals.set(key,row)
+ }}
+ const grades=[...totals.values()].sort((a,b)=>Number(!!a.unit)-Number(!!b.unit)||a.g.localeCompare(b.g));
+ if(grades.length)h+='<h3>BF / Shade · '+label(m)+' · लोड हुई रीलें</h3>'+table('Grade|पहला उपयोग|दर लागू|kg|₹/kg|Paper cost',grades.map(v=>[v.g.replace('|',' BF / ')||'BF या Shade खाली',dmy(v.from),v.key?dmy(v.key):'—',f(v.kg,2),v.unit?f(v.unit,2):'दर बाकी',v.unit?rs(v.kg*v.unit):'—']))+'<small>अतिरिक्त kg का अनुमान हर WO की भारित औसत दर से है। यह वास्तविक खरीद चालान नहीं है।</small>';
+ if(problems.length)h+=table('WO|ERP जाँच',problems);
+ }
  if(verified.length)h+=table('पहला WO|बाद का WO|सत्यापन|संदर्भ|शुद्ध ₹',verified.map(a=>[a.wo,a.after,dmy(a.done),a.proof,rs(a.net)]));
  brief.innerHTML=h;
  available=[];products=[];dec.innerHTML='';if(!month)return;
@@ -540,9 +608,9 @@ function executive(xs,m){
  available=sorted.map(j=>({id:jobKey(j),job:j,title:j.wo+' · '+j.d+' · '+j.customer+' · '+item(j),tip:CNTS.includes(j.status)?ownerSignal(j).join(' · '):j.status}));
  const groups=new Map();
  for(const j of month.ok){
- const k=itemKey(j),p=groups.get(k)||{id:k,title:j.customer+' · '+item(j),qty:0,paper:0,missing:0,extra:0,min:Infinity,max:0,job:j,n:0};
- const rate=rateFor(j.d);if(!rate||!(+j.prod>0)||month.mismatch||j.merged?.length||j.sh_to?.length||j.sh_from?.length)p.missing++;
- p.qty+=num(j.prod);p.paper+=num(j.act_kg)*(rate||0);p.extra+=gap(j);p.n++;if(+j.plan>0)p.min=Math.min(p.min,+j.plan);p.max=Math.max(p.max,100*gap(j)/j.exp_kg);groups.set(k,p)
+ const k=itemKey(j),p=groups.get(k)||{id:k,title:j.customer+' · '+item(j),qty:0,paper:0,missing:0,extra:0,min:Infinity,max:0,job:j,n:0,refs:[]};
+ const rate=rateFor(j);if(!rate||!(+j.prod>0)||month.mismatch||j.merged?.length||j.sh_to?.length||j.sh_from?.length)p.missing++;
+ p.refs.push([j.wo,j.prod,j.act_kg].join(':'));p.qty+=num(j.prod);p.paper+=j.pricing?.cost||0;p.extra+=gap(j);p.n++;if(+j.plan>0)p.min=Math.min(p.min,+j.plan);p.max=Math.max(p.max,100*gap(j)/j.exp_kg);groups.set(k,p)
  }
  products=[...groups.values()].sort((a,b)=>b.extra-a.extra);
  let out='<h2>Owner Action Report · '+label(m)+'</h2>';
@@ -551,24 +619,26 @@ function executive(xs,m){
  const missing=month.jobs.filter(j=>j.status==='NO BOM'),pending=month.jobs.filter(j=>['NO ERP PAPER','CHECK DATA'].includes(j.status));
  out+='<p class="note">Planning · '+missing.length+' BOM जाँचें। Store / ERP · '+pending.length+' रील बुकिंग और बैलेंस मिलाएँ।</p>';
  if(missing.length||pending.length)out+='<details><summary>मिलान के लिए जॉब कार्ड · '+(missing.length+pending.length)+'</summary>'+table('WO|Date|Customer|Item|Issue|Team',[...missing,...pending].map(j=>[j.wo,dmy(j.d),j.customer,item(j),j.status,j.status==='NO BOM'?'Planning':'Store / ERP']))+'</details>';
- if(month.top.length)out+='<h3>इस महीने सबसे ज्यादा अतिरिक्त पेपर</h3>'+table('WO|Customer|Extra kg|अनुमान ₹|जाँच का कारण|जिम्मेदारी|अगला कदम',month.top.map(j=>{const a=actionFor(j),s=ownerSignal(j);return [j.wo,j.customer,f(gap(j)),rateFor(j.d)&&!month.mismatch?rs(rateFor(j.d)*gap(j)):'—',a?.cause||s[0],a?.person||s[1],a?.action||s[2]]}));
+ if(month.top.length)out+='<h3>इस महीने सबसे ज्यादा अतिरिक्त पेपर</h3>'+table('WO|Customer|Extra kg|अनुमान ₹|जाँच का कारण|जिम्मेदारी|अगला कदम',month.top.map(j=>{const a=actionFor(j),s=ownerSignal(j);return [j.wo,j.customer,f(gap(j)),rateFor(j)&&!month.mismatch?rs(rateFor(j)*gap(j)):'—',a?.cause||s[0],a?.person||s[1],a?.action||s[2]]}));
  const grid=products.map(p=>{
+ p.scope=JSON.stringify(p.refs.sort());
  const c=ledger.items[p.id],v=ownerMargin(p,c),unit=n=>n==null?'—':'₹'+f(n,2),tasks=[];
- if(!c)tasks.push('Costing भरें');if(p.missing)tasks.push('Rate / quantity / merged run जाँचें');
+ if(!c)tasks.push('Costing भरें');else if(c.scope!==p.scope)tasks.push('WO / Qty बदली · खर्च दोबारा जाँचें');else if(!c.sell)tasks.push('बिक्री दर बाकी');if(p.missing)tasks.push('Rate / quantity / merged run जाँचें');
  if(v.low)tasks.push('Sales · मूल्य समीक्षा');if(p.max>3)tasks.push('BOM, design और deckle जाँचें');
  if(c?.moq&&p.min<+c.moq)tasks.push('MOQ से छोटा प्लान');if(c?.design)tasks.push(c.design);
- return [p.title,p.n,f(p.extra),unit(v.paper),unit(v.cost),unit(c?.sell),v.margin==null?'—':pc(v.margin)+(v.low?' ↓':''),unit(v.price),(isFinite(p.min)?f(p.min):'—')+' / '+(c?.moq||'—'),tasks.join(' · ')||'निगरानी']
+ return [p.title,p.n,f(p.extra),unit(v.paper),unit(v.factory),unit(v.cost),unit(c?.sell||null),v.margin==null?'—':pc(v.margin)+(v.low?' ↓':''),unit(v.price),(isFinite(p.min)?f(p.min):'—')+' / '+(c?.moq||'—'),tasks.join(' · ')||'निगरानी']
  });
- if(grid.length)out+='<h3>Customer और item की लागत · ₹ प्रति बॉक्स</h3><small>Item costing में बिक्री दर, बाकी लागत, लक्ष्य मार्जिन और MOQ भरें। ↓ लक्ष्य से कम मार्जिन है। सुझाया भाव = कुल लागत ÷ (1 − लक्ष्य मार्जिन)।</small>'+table('Customer / Item|Jobs|Extra kg|Paper|कुल लागत|बिक्री|Margin|लक्ष्य भाव|न्यूनतम प्लान / MOQ|Owner action',grid);
+ if(grid.length)out+='<h3>Customer और item की लागत · ₹ प्रति बॉक्स</h3><small>Factory cost = (पेपर + फैक्टरी खर्च) ÷ बिक्री योग्य बॉक्स। Full cost में freight और sales/admin भी शामिल हैं। केवल मिलान वाले WO का अनुमान है। ↓ लक्ष्य से कम मार्जिन है। सुझाया भाव = कुल लागत ÷ (1 − लक्ष्य मार्जिन)।</small>'+table('Customer / Item|Jobs|Extra kg|Paper|Factory cost|Full cost|बिक्री|Margin|लक्ष्य भाव|न्यूनतम प्लान / MOQ|Owner action',grid);
  out+='<h3>मालिक के निर्णय</h3>'+table('टीम|जाँच और निर्णय',[['Costing / Accounts','ग्राहक और आइटम की लागत में पेपर, conversion, freight और overhead मिलाएँ।'],['Planning','Item BOM के GSM, ply और kg/box को approved specification से मिलाएँ।'],['Sales','कम मार्जिन वाले आइटम का लक्ष्य भाव देखें। मंजूरी के बाद ही selling price बदलें।'],['Sales + Planning','छोटे ऑर्डर में setup खर्च देखकर MOQ तय करें। प्लान मात्रा को ग्राहक के PO से मिलाएँ।'],['Design + Boardline','Box size, UPS और deckle पर trim kg की तुलना करें। मंजूर गुणवत्ता बनाए रखते हुए trial करें।']])+'<p><small>दर, costing और action इस ब्राउज़र में सेव होते हैं। Verified बचत Accounts की दर्ज रकम है। इसे संभावित बचत में नहीं जोड़ा गया है।</small></p>';dec.innerHTML=out
 }
  function render(){
  const keys=Object.keys(rates).sort().reverse();
- $('[data-history]').innerHTML=keys.map(k=>'<button data-key="'+k+'">'+k+' · ₹'+rates[k]+' ×</button>').join(' ')||'No rates saved. Add the earliest known effective date first.';
+ $('[data-history]').innerHTML=keys.map(k=>'<button data-key="'+esc(k)+'">'+esc(k.replace('|',' · ').replace('|',' BF / '))+' · ₹'+rates[k]+' ×</button>').join(' ')||'No rates saved. Add the earliest known effective date first.';
  box.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>{if(confirm('Remove rate for '+b.dataset.key+'?')){let o={...rates};delete o[b.dataset.key];save(o)}});
  review.max=today;const m=sel.value||months[0],body=$('[data-body]'),xs={};
- for(let k of months)if(cache[k])try{const d=cache[k];if(d.duplicate)throw Error('Repeated WO across date groups · verify totals');if(d.gaps?.length)throw Error('Incomplete · SQL timeout '+d.gaps.join(', '));xs[k]=ownerCalc(d,k,today,rates)}catch(e){errors[k]=e.message}
- executive(xs,m);
+ for(let k of months)if(cache[k])try{const d=cache[k];if(d.duplicate)throw Error('Repeated WO across date groups · verify totals');if(d.gaps?.length)throw Error('Incomplete · SQL timeout '+d.gaps.join(', '));xs[k]=ownerCalc(d,k,today,pricing())}catch(e){errors[k]=e.message}
+ lastMonths=xs;executive(xs,m);
+ $('[data-reels]').disabled=busy||fetching||!xs[m];if(!fetching&&box.open&&xs[m]&&!busy)readGrades();
  const money=x=>!x.plan||x.missing||x.mismatch?'—':rs(Math.max(0,x.target));
  $('[data-trend]').innerHTML='<h3>Monthly comparison '+(busy?'· updating…':'')+'</h3>'+table('Month|Counted / total|BOM t|ERP t|Extra t|Extra %|Potential saving ₹ · 3%',months.map(k=>{let x=xs[k];return [label(k),!x?errors[k]?errors[k].slice(0,80):busy?'Pending':'Refresh SQL':!x.total&&!x.plan?'No records':x.count+' / '+x.total+(x.shiftOnly?' · shifts':x.excluded?' · partial':''),...(x?.plan?[t(x.plan),t(x.used),t(x.extra),pc(x.pct),money(x)]:['—','—','—','—','—'])]}));
  const x=xs[m],d=cache[m];if(!x||!x.total&&!x.plan){body.textContent=errors[m]||(!x?'Loading…':'No production records returned. Verify ERP history and SQL upload.');return}
@@ -594,12 +664,12 @@ function executive(xs,m){
  h+='<h3>GSM substitutions</h3>'+table('GSM|Jobs|Extra kg|GSM kg|Process %',(d.gsm||[]).map(r=>[GT[r.tag]||r.tag,f(r.wos),f(r.act_kg-r.exp_kg),f(r.gsm_kg),pc(r.proc_pct)]));
  h+='<h3>Paper mills · compare similar grades</h3>'+table('Supplier|Plies|Used t|Process %|Review',(d.mills||[]).slice().sort((a,b)=>b.proc_pct-a.proc_pct).map(r=>[r.supplier,r.plies,t(r.kg),pc(r.proc_pct),r.plies<10?'Small sample':'Compare GSM / BF']));body.innerHTML=h+'<small>ERP actual minus BOM for counted jobs. Gross estimates use effective daily rates, excluding scrap recovery. Mill allocations do not establish cause.</small>';
  }
- async function refresh(auto=false){if(busy)return;if(ownerMonth.pauseUntil>Date.now()){$('[data-progress]').textContent='SQL busy · please retry after one minute';return}const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date());if(now!==today){const follow=review.value===yesterday();date.max=date.value=today=now;if(follow)review.value=yesterday();if(!months.includes(now.slice(0,7))){months.unshift(now.slice(0,7));sel.add(new Option(label(months[0]),months[0]),0);sel.selectedIndex=0}}busy=true;const first=sel.value;render();
+ async function refresh(auto=false){if(busy)return;if(ownerMonth.pauseUntil>Date.now()){$('[data-progress]').textContent='SQL busy · please retry after one minute';return}const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date());if(now!==today){const follow=review.value===yesterday();date.max=date.value=today=now;if(follow)review.value=yesterday();if(!months.includes(now.slice(0,7))){months.unshift(now.slice(0,7));sel.add(new Option(label(months[0]),months[0]),0);sel.selectedIndex=0}}busy=true;const first=sel.value;version++;if(!auto)reels.clear();jobErrors.clear();render();
  try{for(const m of [first,...months.filter(k=>k!==first&&(!auto||k===months[0]||!cache[k]))]){
  if(!box.isConnected||!box.open||ownerMonth.pauseUntil>Date.now())break;
  const end=new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).toISOString().slice(0,10);
  delete errors[m];try{let d=await ownerMonth(m,end>today?today:end,()=>box.open&&box.isConnected,v=>{$('[data-progress]').textContent='Reading SQL · '+v});cache[m]=d}catch(e){delete cache[m];errors[m]=e.message||'SQL unavailable'}render()
  }}finally{busy=false;$('[data-progress]').textContent='';render()}}
- sel.onchange=()=>{review.value=sel.value===yesterday().slice(0,7)?yesterday():cache[sel.value]?.jobs?.map(j=>j.d).filter(Boolean).sort().pop()||sel.value+'-01';date.value=review.value;render()};box.ontoggle=()=>{if(box.open)refresh()};$('[data-refresh]').onclick=()=>refresh();$('[data-print]').onclick=()=>window.print();
- const timer=setInterval(()=>{if(!box.isConnected)clearInterval(timer);else if(box.open&&!document.hidden&&!busy)refresh(true)},900000);
+ sel.onchange=()=>{version++;review.value=sel.value===yesterday().slice(0,7)?yesterday():cache[sel.value]?.jobs?.map(j=>j.d).filter(Boolean).sort().pop()||sel.value+'-01';date.value=review.value;render()};box.ontoggle=()=>{if(box.open)refresh()};$('[data-refresh]').onclick=()=>refresh();$('[data-print]').onclick=()=>window.print();
+ const timer=setInterval(()=>{if(!box.isConnected)clearInterval(timer);else if(box.open&&!document.hidden&&!busy&&!fetching)refresh(true)},900000);
 }
