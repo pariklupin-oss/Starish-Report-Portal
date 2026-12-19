@@ -430,7 +430,7 @@ async function ownerMonth(m,end,active,progress){
  d.jobs=d.jobs||[];parts.push(d)
  }catch(e){
  if(!/timeout|canceling statement|50[234]|server busy/i.test(e.message))throw e;
- if(hi===lo){parts.push({gap:day(lo)});return}
+ if(hi===lo){ownerMonth.pauseUntil=Date.now()+60000;throw Error('SQL timeout on '+day(lo)+' · paused for 1 minute. Retry with Refresh SQL.')}
  ownerMonth.small=true;const mid=Math.floor((lo+hi)/2);await read(lo,mid);await read(mid+1,hi)
  }}
  const last=+end.slice(-2);
@@ -502,9 +502,9 @@ function mountOwner(host){
  h+='<h3>GSM substitutions</h3>'+table('GSM|Jobs|Extra kg|GSM kg|Process %',(d.gsm||[]).map(r=>[GT[r.tag]||r.tag,f(r.wos),f(r.act_kg-r.exp_kg),f(r.gsm_kg),pc(r.proc_pct)]));
  h+='<h3>Paper mills · compare similar grades</h3>'+table('Supplier|Plies|Used t|Process %|Review',(d.mills||[]).slice().sort((a,b)=>b.proc_pct-a.proc_pct).map(r=>[r.supplier,r.plies,t(r.kg),pc(r.proc_pct),r.plies<10?'Small sample':'Compare GSM / BF']));body.innerHTML=h+'<small>ERP actual minus BOM for counted jobs. Gross estimates use effective daily rates, excluding scrap recovery. Mill allocations do not establish cause.</small>';
  }
- async function refresh(auto=false){if(busy)return;const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date());if(now!==today){date.max=date.value=today=now;if(!months.includes(now.slice(0,7))){months.unshift(now.slice(0,7));sel.add(new Option(label(months[0]),months[0]),0);sel.selectedIndex=0}}busy=true;const first=sel.value;render();
+ async function refresh(auto=false){if(busy)return;if(ownerMonth.pauseUntil>Date.now()){$('[data-progress]').textContent='SQL busy · please retry after one minute';return}const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date());if(now!==today){date.max=date.value=today=now;if(!months.includes(now.slice(0,7))){months.unshift(now.slice(0,7));sel.add(new Option(label(months[0]),months[0]),0);sel.selectedIndex=0}}busy=true;const first=sel.value;render();
  try{for(const m of [first,...months.filter(k=>k!==first&&(!auto||k===months[0]||!cache[k]))]){
- if(!box.isConnected||!box.open)break;
+ if(!box.isConnected||!box.open||ownerMonth.pauseUntil>Date.now())break;
  const end=new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).toISOString().slice(0,10);
  delete errors[m];try{let d=await ownerMonth(m,end>today?today:end,()=>box.open&&box.isConnected,v=>{$('[data-progress]').textContent='Reading SQL · '+v});cache[m]=d}catch(e){delete cache[m];errors[m]=e.message||'SQL unavailable'}render()
  }}finally{busy=false;$('[data-progress]').textContent='';render()}}
