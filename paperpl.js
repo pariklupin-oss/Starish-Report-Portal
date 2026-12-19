@@ -401,6 +401,44 @@ function ownerCalc(d,m,end,rates){
  pct:plan?extra*100/plan:null,top:ok.filter(j=>+j.act_kg>+j.exp_kg).sort((a,b)=>(b.act_kg-b.exp_kg)-(a.act_kg-a.exp_kg)).slice(0,8),
  mismatch:!!excluded||!!shiftOnly||Math.abs(plan-num(s.exp_kg))>Math.max(1,ok.length*.51)||Math.abs(used-num(s.act_kg))>Math.max(1,ok.length*.51)};
 }
+function combineOwner(parts){
+ const out={jobs:[],shifts:[],summary:{},mills:[],gsm:[],gaps:[],chunked:true},seen=new Set();
+ for(const p of parts){
+ if(p.gap){out.gaps.push(p.gap);continue}
+ for(const j of p.jobs||[]){if(j.wo&&seen.has(j.wo))out.duplicate=true;if(j.wo)seen.add(j.wo);out.jobs.push(j)}
+ out.shifts.push(...(p.shifts||[]));
+ for(const k of ['exp_kg','act_kg','rej_kg','proc_kg','gsm_kg','check','nobom','noerp','merged'])out.summary[k]=(out.summary[k]||0)+num(p.summary?.[k])
+ }
+ for(const [prop,key,base] of [['mills','supplier','kg'],['gsm','tag','exp_kg']]){
+ const map=new Map();for(const p of parts)for(const row of p[prop]||[]){
+ let v=map.get(row[key])||{[key]:row[key]};
+ for(const k of ['kg','plies','wos','exp_kg','act_kg','gsm_kg','proc_kg'])v[k]=(v[k]||0)+num(row[k]);
+ v.proc_pct=v[base]?100*v.proc_kg/v[base]:null;map.set(row[key],v)}
+ out[prop]=Array.from(map.values())}
+ return out
+}
+async function ownerMonth(m,end,active,progress){
+ const day=n=>m+'-'+String(n).padStart(2,'0'),parts=[];
+ async function read(lo,hi){
+ if(!active())throw Error('Paused');
+ progress(day(lo)+' – '+day(hi));
+ try{
+ let d=await rpc1('job_paper_pl',{p_from:day(lo),p_to:day(hi)});
+ if(typeof d==='string')d=JSON.parse(d);
+ if(!d||(!('jobs' in d)&&!('shifts' in d)))throw Error(d?.error||'Missing SQL results');
+ if(!Array.isArray(d.jobs??[]))throw Error('Invalid job list');
+ d.jobs=d.jobs||[];parts.push(d)
+ }catch(e){
+ if(!/timeout|canceling statement|50[234]|server busy/i.test(e.message))throw e;
+ if(hi===lo){parts.push({gap:day(lo)});return}
+ ownerMonth.small=true;const mid=Math.floor((lo+hi)/2);await read(lo,mid);await read(mid+1,hi)
+ }}
+ const last=+end.slice(-2);
+ const size=ownerMonth.small?5:last;
+ for(let i=1;i<=last;i+=size)await read(i,Math.min(i+size-1,last));
+ if(parts.length>1)ownerMonth.small=true;
+ return parts.length===1&&!parts[0].gap?parts[0]:combineOwner(parts)
+}
 function mountOwner(host){
  const box=document.createElement('details');host.prepend(box);
  box.className='om26';box.innerHTML=`<style>
@@ -418,7 +456,7 @@ function mountOwner(host){
  <small>Both shifts · Production dates from April 2026 · Independent of the filters below. Current month to date.</small>
  <details><summary>Daily paper rate · ₹/kg</summary><p>Enter a blended rate. It applies until the next change, including weekends. Estimates only, before scrap recovery. Saved in this browser only.</p>
  <nav><input type="date" min="2026-04-01" aria-label="Effective date"><input type="number" placeholder="₹ / kg" min=".01" step=".01" aria-label="Rate"><button data-save>Save rate</button><button data-export>Export rates</button><label>Import rates <input type="file" accept=".json"></label></nav><div data-history></div></details>
- <div data-trend></div><div data-body></div></article>`;
+ <small data-progress></small><div data-trend></div><div data-body></div></article>`;
  const $=s=>box.querySelector(s),sel=$('select'),date=$('[type=date]'),rate=$('[type=number]'),key='starish.paper.owner.rates.v1';
  let today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date()),months=[],cache={},errors={};
  for(let y=2026;y<=+today.slice(0,4);y++)for(let i=1;i<=12;i++){let m=y+'-'+String(i).padStart(2,'0');if(m>='2026-04'&&m<=today.slice(0,7))months.unshift(m)}
@@ -438,14 +476,14 @@ function mountOwner(host){
  $('[data-history]').innerHTML=keys.map(k=>'<button data-key="'+k+'">'+k+' · ₹'+rates[k]+' ×</button>').join(' ')||'No rates saved. Add the earliest known effective date first.';
  box.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>{if(confirm('Remove rate for '+b.dataset.key+'?')){let o={...rates};delete o[b.dataset.key];save(o)}});
  const m=sel.value||months[0],body=$('[data-body]'),xs={};
- for(let k of months)if(cache[k])try{xs[k]=ownerCalc(cache[k],k,today,rates)}catch(e){errors[k]=e.message}
+ for(let k of months)if(cache[k])try{const d=cache[k];if(d.duplicate)throw Error('Repeated WO across date groups · verify totals');if(d.gaps?.length)throw Error('Incomplete · SQL timeout '+d.gaps.join(', '));xs[k]=ownerCalc(d,k,today,rates)}catch(e){errors[k]=e.message}
  const money=x=>!x.plan||x.missing||x.mismatch?'—':rs(Math.max(0,x.target));
  $('[data-trend]').innerHTML='<h3>Monthly comparison '+(busy?'· updating…':'')+'</h3>'+table('Month|Counted / total|BOM t|ERP t|Extra t|Extra %|Above 3% · est.',months.map(k=>{let x=xs[k];return [label(k),!x?errors[k]?errors[k].slice(0,80):busy?'Pending':'Refresh SQL':!x.total&&!x.plan?'No records':x.count+' / '+x.total+(x.shiftOnly?' · shifts':x.excluded?' · partial':''),...(x?.plan?[t(x.plan),t(x.used),t(x.extra),pc(x.pct),money(x)]:['—','—','—','—','—'])]}));
  const x=xs[m],d=cache[m];if(!x||!x.total&&!x.plan){body.textContent=errors[m]||(!x?'Loading…':'No production records returned. Verify ERP history and SQL upload.');return}
  const s=x.s,prev=xs[months[months.indexOf(m)+1]],rows=map=>Array.from(map.values()).sort((a,b)=>b.w-a.w).map(r=>[r.name,r.n,t(r.p),f(r.w),pc(100*r.w/r.p)]);
  const card=(a,b)=>'<div>'+a+'<strong>'+esc(b)+'</strong></div>';
  let h='<h3>'+label(m)+' · records '+esc(x.first)+' to '+esc(x.last)+'</h3><div class="tiles">'+card('Extra paper',x.plan?t(x.extra)+' t':'—')+card('Extra / BOM',pc(x.pct))+card('Gross variance',x.missing||x.mismatch||!x.plan?'—':rs(x.cost))+card('Above 3% · estimate',money(x))+'</div>';
- if(x.excluded)h+='<p class="warn">'+x.excluded+' rows outside this month or with incomplete dates / weights. Costs withheld.</p>';
+ if(d.chunked)h+='<p>Combined date groups · confirm any production runs spanning multiple groups.</p>';if(x.excluded)h+='<p class="warn">'+x.excluded+' rows outside this month or with incomplete dates / weights. Costs withheld.</p>';
  if(x.shiftOnly){body.innerHTML=h+'<p class="warn">Shift totals only · job data incomplete. Costs withheld.</p>'+table('Shift|Jobs|BOM t|Extra kg|Extra %',rows(x.shifts));return}
  if(x.missing)h+='<p class="warn">Rate missing for '+x.missing+' counted jobs. Add a rate on or before their production dates.</p>';
  if(x.mismatch)h+='<p class="warn">SQL summary differs from job totals. Verify before costing.</p>';
@@ -464,12 +502,12 @@ function mountOwner(host){
  h+='<h3>GSM substitutions</h3>'+table('GSM|Jobs|Extra kg|GSM kg|Process %',(d.gsm||[]).map(r=>[GT[r.tag]||r.tag,f(r.wos),f(r.act_kg-r.exp_kg),f(r.gsm_kg),pc(r.proc_pct)]));
  h+='<h3>Paper mills · compare similar grades</h3>'+table('Supplier|Plies|Used t|Process %|Review',(d.mills||[]).slice().sort((a,b)=>b.proc_pct-a.proc_pct).map(r=>[r.supplier,r.plies,t(r.kg),pc(r.proc_pct),r.plies<10?'Small sample':'Compare GSM / BF']));body.innerHTML=h+'<small>ERP actual minus BOM for counted jobs. Gross estimates use effective daily rates, excluding scrap recovery. Mill allocations do not establish cause.</small>';
  }
- async function refresh(){if(busy)return;const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date());if(now!==today){date.max=date.value=today=now;if(!months.includes(now.slice(0,7))){months.unshift(now.slice(0,7));sel.add(new Option(label(months[0]),months[0]),0);sel.selectedIndex=0}}busy=true;const first=sel.value;render();
- try{for(const m of [first,...months.filter(k=>k!==first)]){
+ async function refresh(auto=false){if(busy)return;const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date());if(now!==today){date.max=date.value=today=now;if(!months.includes(now.slice(0,7))){months.unshift(now.slice(0,7));sel.add(new Option(label(months[0]),months[0]),0);sel.selectedIndex=0}}busy=true;const first=sel.value;render();
+ try{for(const m of [first,...months.filter(k=>k!==first&&(!auto||k===months[0]||!cache[k]))]){
  if(!box.isConnected||!box.open)break;
  const end=new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).toISOString().slice(0,10);
- delete errors[m];try{let d=await rpc('job_paper_pl',{p_from:m+'-01',p_to:end>today?today:end});if(typeof d==='string')d=JSON.parse(d);if(Array.isArray(d)&&d.length===1)d=d[0];if(!d||d.error||(!('jobs' in d)&&!('shifts' in d)))throw Error(d?.error||'SQL response missing jobs and shifts');if(d.jobs==null)d.jobs=[];if(!Array.isArray(d.jobs))throw Error('Invalid SQL job list');cache[m]=d}catch(e){delete cache[m];errors[m]=e.message||'SQL unavailable'}render()
- }}finally{busy=false;render()}}
- sel.onchange=render;box.ontoggle=()=>{if(box.open)refresh()};$('[data-refresh]').onclick=refresh;$('[data-print]').onclick=()=>window.print();
- const timer=setInterval(()=>{if(!box.isConnected)clearInterval(timer);else if(box.open&&!document.hidden)refresh()},900000);
+ delete errors[m];try{let d=await ownerMonth(m,end>today?today:end,()=>box.open&&box.isConnected,v=>{$('[data-progress]').textContent='Reading SQL · '+v});cache[m]=d}catch(e){delete cache[m];errors[m]=e.message||'SQL unavailable'}render()
+ }}finally{busy=false;$('[data-progress]').textContent='';render()}}
+ sel.onchange=render;box.ontoggle=()=>{if(box.open)refresh()};$('[data-refresh]').onclick=()=>refresh();$('[data-print]').onclick=()=>window.print();
+ const timer=setInterval(()=>{if(!box.isConnected)clearInterval(timer);else if(box.open&&!document.hidden&&!busy)refresh(true)},900000);
 }
