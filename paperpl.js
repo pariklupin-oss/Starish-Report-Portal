@@ -366,8 +366,14 @@ const CSS=`.pl-root{max-width:1500px}.pl-mbox{border:2px solid #1f4e78;border-ra
 
 // Owner review: read existing SQL production months independently.
 function ownerCalc(d,m,end,rates){
- const jobs=d.jobs||[],ok=jobs.filter(j=>CNTS.includes(j.status)),s=d.summary||{};
- if(jobs.some(j=>!j.d||j.d.slice(0,7)!==m||j.d>end))throw Error('Outside requested month — verify SQL dates');
+ const norm=v=>{let t=String(v??'').trim(),r=t.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);return r?r[3]+'-'+r[2]+'-'+r[1]:t.slice(0,10)};
+ const within=j=>/^\d{4}-\d\d-\d\d$/.test(j.d)&&j.d.slice(0,7)===m&&j.d<=end&&+j.d.slice(-2)>0&&+j.d.slice(-2)<=new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).getUTCDate();
+ const raw=(d.jobs||[]).map(j=>({...j,d:norm(j.d)})),jobs=raw.filter(within),eligible=jobs.filter(j=>CNTS.includes(j.status)),ok=eligible.filter(j=>+j.exp_kg>0&&Number.isFinite(+j.exp_kg)&&j.act_kg!=null&&Number.isFinite(+j.act_kg)&&+j.act_kg>=0);
+ const excluded=raw.length-jobs.length+eligible.length-ok.length;
+ const ss=(d.shifts||[]).map(j=>({...j,d:norm(j.d)})).filter(within);
+ const sum=(arr,k)=>arr.reduce((n,j)=>n+num(j[k]),0);
+ const s=excluded?Object.fromEntries(['rej_kg','proc_kg','gsm_kg'].map(k=>[k,sum(ok,k)])):d.summary||{};
+ if(raw.length&&!jobs.length&&!ss.length)throw Error('No matching production dates for '+m+' · SQL returned '+raw.length+' rows');
  const days={},customers=new Map(),shifts=new Map();
  let plan=0,used=0,cost=0,target=0,missing=0,first='',last='';
  for(const j of jobs){if(!first||j.d<first)first=j.d;if(j.d>last)last=j.d}
@@ -381,10 +387,19 @@ function ownerCalc(d,m,end,rates){
  for(const [map,name] of [[customers,j.customer||'Unknown'],[shifts,j.shift||'Unknown']]){
  let row=map.get(name)||{name,n:0,p:0,w:0};row.n++;row.p+=p;row.w+=w;map.set(name,row)}
  }
+ const shiftOnly=!ok.length&&ss.length>0&&sum(ss,'exp_kg')>0;
+ if(shiftOnly)for(const j of ss){
+ const p=num(j.exp_kg),u=num(j.act_kg),w=u-p;plan+=p;used+=u;
+ if(!first||j.d<first)first=j.d;if(j.d>last)last=j.d;
+ const k=Object.keys(rates).filter(k=>k<=j.d).sort().pop();
+ if(!k&&p)missing+=num(j.ok_wos)||1;else if(k){cost+=w*rates[k];target+=(w-.03*p)*rates[k]}
+ const name=j.shift||'Unknown',row=shifts.get(name)||{name,n:0,p:0,w:0};row.n+=num(j.ok_wos);row.p+=p;row.w+=w;shifts.set(name,row)
+ }
+ const count=shiftOnly?sum(ss,'ok_wos'):ok.length,total=shiftOnly?sum(ss,'wos'):jobs.length;
  const extra=used-plan,split=extra-num(s.rej_kg)-num(s.proc_kg)-num(s.gsm_kg);
- return {jobs,ok,s,first,last,plan,used,extra,split,missing,cost,target,customers,shifts,days,
+ return {count,total,excluded,shiftOnly,jobs,ok,s,first,last,plan,used,extra,split,missing,cost,target,customers,shifts,days,
  pct:plan?extra*100/plan:null,top:ok.filter(j=>+j.act_kg>+j.exp_kg).sort((a,b)=>(b.act_kg-b.exp_kg)-(a.act_kg-a.exp_kg)).slice(0,8),
- mismatch:Math.abs(plan-num(s.exp_kg))>Math.max(1,ok.length*.51)||Math.abs(used-num(s.act_kg))>Math.max(1,ok.length*.51)};
+ mismatch:!!excluded||!!shiftOnly||Math.abs(plan-num(s.exp_kg))>Math.max(1,ok.length*.51)||Math.abs(used-num(s.act_kg))>Math.max(1,ok.length*.51)};
 }
 function mountOwner(host){
  const box=document.createElement('details');host.prepend(box);
@@ -422,18 +437,20 @@ function mountOwner(host){
  const keys=Object.keys(rates).sort().reverse();
  $('[data-history]').innerHTML=keys.map(k=>'<button data-key="'+k+'">'+k+' · ₹'+rates[k]+' ×</button>').join(' ')||'No rates saved. Add the earliest known effective date first.';
  box.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>{if(confirm('Remove rate for '+b.dataset.key+'?')){let o={...rates};delete o[b.dataset.key];save(o)}});
- const m=sel.value,body=$('[data-body]'),xs={};
+ const m=sel.value||months[0],body=$('[data-body]'),xs={};
  for(let k of months)if(cache[k])try{xs[k]=ownerCalc(cache[k],k,today,rates)}catch(e){errors[k]=e.message}
  const money=x=>!x.plan||x.missing||x.mismatch?'—':rs(Math.max(0,x.target));
- $('[data-trend]').innerHTML='<h3>Monthly comparison '+(busy?'· updating…':'')+'</h3>'+table('Month|Counted / total|BOM t|ERP t|Extra t|Extra %|Above 3% · est.',months.map(k=>{let x=xs[k];return [label(k),!x?errors[k]?'Check source':'Pending':!x.jobs.length?'No records':x.ok.length+' / '+x.jobs.length,...(x?.plan?[t(x.plan),t(x.used),t(x.extra),pc(x.pct),money(x)]:['—','—','—','—','—'])]}));
- const x=xs[m],d=cache[m];if(!x||!x.jobs.length){body.textContent=errors[m]||(!x?'Loading…':'No production records returned. Verify ERP history and SQL upload.');return}
+ $('[data-trend]').innerHTML='<h3>Monthly comparison '+(busy?'· updating…':'')+'</h3>'+table('Month|Counted / total|BOM t|ERP t|Extra t|Extra %|Above 3% · est.',months.map(k=>{let x=xs[k];return [label(k),!x?errors[k]?errors[k].slice(0,80):busy?'Pending':'Refresh SQL':!x.total&&!x.plan?'No records':x.count+' / '+x.total+(x.shiftOnly?' · shifts':x.excluded?' · partial':''),...(x?.plan?[t(x.plan),t(x.used),t(x.extra),pc(x.pct),money(x)]:['—','—','—','—','—'])]}));
+ const x=xs[m],d=cache[m];if(!x||!x.total&&!x.plan){body.textContent=errors[m]||(!x?'Loading…':'No production records returned. Verify ERP history and SQL upload.');return}
  const s=x.s,prev=xs[months[months.indexOf(m)+1]],rows=map=>Array.from(map.values()).sort((a,b)=>b.w-a.w).map(r=>[r.name,r.n,t(r.p),f(r.w),pc(100*r.w/r.p)]);
  const card=(a,b)=>'<div>'+a+'<strong>'+esc(b)+'</strong></div>';
  let h='<h3>'+label(m)+' · records '+esc(x.first)+' to '+esc(x.last)+'</h3><div class="tiles">'+card('Extra paper',x.plan?t(x.extra)+' t':'—')+card('Extra / BOM',pc(x.pct))+card('Gross variance',x.missing||x.mismatch||!x.plan?'—':rs(x.cost))+card('Above 3% · estimate',money(x))+'</div>';
+ if(x.excluded)h+='<p class="warn">'+x.excluded+' rows outside this month or with incomplete dates / weights. Costs withheld.</p>';
+ if(x.shiftOnly){body.innerHTML=h+'<p class="warn">Shift totals only · job data incomplete. Costs withheld.</p>'+table('Shift|Jobs|BOM t|Extra kg|Extra %',rows(x.shifts));return}
  if(x.missing)h+='<p class="warn">Rate missing for '+x.missing+' counted jobs. Add a rate on or before their production dates.</p>';
  if(x.mismatch)h+='<p class="warn">SQL summary differs from job totals. Verify before costing.</p>';
  if(x.pct!=null&&prev?.pct!=null)h+='<p>Change vs prior month · '+f(x.pct-prev.pct,2)+' percentage points</p>';
- h+='<p>Counted '+x.ok.length+' / '+x.jobs.length+' · Merged '+num(s.merged)+' · Check booking '+num(s.check)+' · Missing BOM '+num(s.nobom)+' · No ERP paper '+num(s.noerp)+'</p>';
+ h+='<p>Counted '+x.count+' / '+x.total+(x.shiftOnly?' · shifts':x.excluded?' · partial':'')+' · Merged '+num(s.merged)+' · Check booking '+num(s.check)+' · Missing BOM '+num(s.nobom)+' · No ERP paper '+num(s.noerp)+'</p>';
  if(!x.plan){body.innerHTML=h+'No eligible jobs. Check BOM and ERP bookings.';return}
  h+=table('Process kg|Rejection kg|GSM change kg|Unexplained kg',[[f(s.proc_kg),f(s.rej_kg),f(s.gsm_kg),f(x.split)]]);
  if(Math.abs(x.split)>1)h+='<p class="warn">Reconcile the split with ERP balances before assigning losses.</p>';
@@ -443,6 +460,7 @@ function mountOwner(host){
  h+='<li>Quality · check rejection causes. Planning · validate GSM substitutions against approved specifications.</li></ol>';
  h+='<h3>Shifts</h3>'+table('Shift|Jobs|BOM t|Extra kg|Extra %',rows(x.shifts))+'<h3>Customers · highest extra kg</h3>'+table('Customer|Jobs|BOM t|Extra kg|Extra %',rows(x.customers).filter(r=>!r[3].startsWith('-')).slice(0,8));
  h+='<h3>Jobs to investigate</h3>'+table('WO|Date|Customer|Extra kg|Reject kg|GSM kg|Process kg',x.top.map(j=>[j.wo,j.d,j.customer,f(j.act_kg-j.exp_kg),f(j.rej_kg),f(j.gsm_kg),f(j.proc_kg)]));
+ if(x.excluded){body.innerHTML=h;return}
  h+='<h3>GSM substitutions</h3>'+table('GSM|Jobs|Extra kg|GSM kg|Process %',(d.gsm||[]).map(r=>[GT[r.tag]||r.tag,f(r.wos),f(r.act_kg-r.exp_kg),f(r.gsm_kg),pc(r.proc_pct)]));
  h+='<h3>Paper mills · compare similar grades</h3>'+table('Supplier|Plies|Used t|Process %|Review',(d.mills||[]).slice().sort((a,b)=>b.proc_pct-a.proc_pct).map(r=>[r.supplier,r.plies,t(r.kg),pc(r.proc_pct),r.plies<10?'Small sample':'Compare GSM / BF']));body.innerHTML=h+'<small>ERP actual minus BOM for counted jobs. Gross estimates use effective daily rates, excluding scrap recovery. Mill allocations do not establish cause.</small>';
  }
@@ -450,7 +468,7 @@ function mountOwner(host){
  try{for(const m of [first,...months.filter(k=>k!==first)]){
  if(!box.isConnected||!box.open)break;
  const end=new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).toISOString().slice(0,10);
- delete errors[m];try{let d=await rpc('job_paper_pl',{p_from:m+'-01',p_to:end>today?today:end});if(!Array.isArray(d?.jobs))throw Error('Missing job data');cache[m]=d}catch(e){delete cache[m];errors[m]=e.message||'SQL unavailable'}render()
+ delete errors[m];try{let d=await rpc('job_paper_pl',{p_from:m+'-01',p_to:end>today?today:end});if(typeof d==='string')d=JSON.parse(d);if(Array.isArray(d)&&d.length===1)d=d[0];if(!d||d.error||(!('jobs' in d)&&!('shifts' in d)))throw Error(d?.error||'SQL response missing jobs and shifts');if(d.jobs==null)d.jobs=[];if(!Array.isArray(d.jobs))throw Error('Invalid SQL job list');cache[m]=d}catch(e){delete cache[m];errors[m]=e.message||'SQL unavailable'}render()
  }}finally{busy=false;render()}}
  sel.onchange=render;box.ontoggle=()=>{if(box.open)refresh()};$('[data-refresh]').onclick=refresh;$('[data-print]').onclick=()=>window.print();
  const timer=setInterval(()=>{if(!box.isConnected)clearInterval(timer);else if(box.open&&!document.hidden)refresh()},900000);
