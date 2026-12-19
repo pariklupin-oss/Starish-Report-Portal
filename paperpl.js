@@ -333,12 +333,26 @@ function draw(){const r=S.root;if(!r||!r.isConnected)return;r.innerHTML=html();c
  r.querySelectorAll('[data-plbsave]').forEach(b=>b.onclick=()=>saveBom(b.dataset.plbsave,false));r.querySelectorAll('[data-plbclr]').forEach(b=>b.onclick=()=>saveBom(b.dataset.plbclr,true));
  r.querySelectorAll('[data-plbply]').forEach(i=>i.oninput=()=>{let t=0;r.querySelectorAll('[data-plbply]').forEach(x=>t+=Number(x.value||0));const e=r.querySelector('#plBTot');if(e)e.textContent='Total '+t.toFixed(3)+' kg/box';});}
 
-export function mountPaperPL(el,o){if(!el)return;const parent=el;parent.replaceChildren();mountOwner(parent);el=document.createElement('div');parent.append(el);S.root=el;el.classList.add('pl-root');o=o||{};
+export function mountPaperPL(el,o){if(!el)return;const parent=el;if(!parent.isConnected)return;
+ if(parent._paperSync){parent._paperSync(o||{});return}
+ parent.replaceChildren();mountOwner(parent);el=document.createElement('div');parent.append(el);S.root=el;el.classList.add('pl-root');o=o||{};
  if(!document.getElementById('plCss')){const s=document.createElement('style');s.id='plCss';s.textContent=CSS;document.head.appendChild(s);}
  if(!S.to){const t=new Date();S.to=iso(new Date(t.getTime()-864e5));S.from=iso(new Date(t.getTime()-30*864e5));S.day=S.to;S.st='all';}
  /* Follow the portal's top From / To / Shift filter (Mukesh 14-12: 12-12 selected but 30 days shown) */
  let chg=false;if(o.from&&o.to){const f=o.from<=o.to?o.from:o.to,t=o.from<=o.to?o.to:o.from;if(f!==S.from||t!==S.to){S.from=f;S.to=t;S.day=t;chg=true;}}
  if(o.shift){const sh=['Day','Night'].includes(o.shift)?o.shift:'all';if(sh!==S.sh)S.sh=sh;}
+ let previousFilters=JSON.stringify([o.from,o.to,o.shift]);
+ parent._paperSync=next=>{
+ if(!parent.isConnected||S.root!==el)return;
+ const key=JSON.stringify([next.from,next.to,next.shift]);if(key===previousFilters)return;
+ previousFilters=key;
+ const sh=['Day','Night'].includes(next.shift)?next.shift:'all';
+ if(next.from&&next.to){
+ const [f,t]=[next.from,next.to].sort();
+ if(f!==S.from||t!==S.to){S.from=f;S.to=t;S.day=t;S.sh=sh;load();return}
+ }
+ if(sh!==S.sh){S.sh=sh;draw()}
+ };
  draw();if(!S.data||chg)load();}
 
 const CSS=`.pl-root{max-width:1500px}.pl-mbox{border:2px solid #1f4e78;border-radius:10px;padding:8px 10px;margin:4px 0 10px;background:#fff}.pl-mrow{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.pl-mrow select{min-width:280px;max-width:100%}.pl-mrow select,.pl-mrow input{padding:6px;border:1px solid #888;border-radius:6px}.pl-mrow input{width:140px}.pl-bply{display:flex;flex-direction:column;font-size:12px;color:#37474f}.pl-bply input{width:110px}.pl-btot{align-self:flex-end;font-weight:600;padding:6px}.pl-sum{background:#fff;border-radius:12px;padding:14px 16px;margin-top:8px}.pl-verd{border:3px solid;border-radius:12px;padding:12px 16px;display:flex;flex-direction:column;gap:2px}.pl-verd b{font-size:22px}.pl-verd span{font-size:16px;color:#263238}.pl-lines{font-size:15px;line-height:1.6;color:#111}.pl-sgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px}.pl-sum h4{margin:10px 0 6px;font-size:15px}.pl-trend td{padding:2px 6px}.pl-trend .tb{width:60%}.sb{display:inline-block;height:10px;border-radius:3px}.b-g{background:#2e7d32}.b-w{background:#ef6c00}.b-h{background:#c62828}.pl-mg{color:#6a1b9a!important;font-weight:600}.pl-merge{background:#f3e5f5;color:#6a1b9a}.pl-sec{margin:18px 0 8px;font-size:18px;padding:8px 12px;border-radius:8px}.pl-sec.bad{background:#fdecea;color:#b71c1c}.pl-sec.ok{background:#e8f5e9;color:#1b5e20}.pl-cust{margin:10px 0 16px}.pl-cust h3{margin:6px 0;font-size:16px}.pl-cust h3 small{font-weight:400;color:#607d8b;font-size:12px;margin-left:6px}.pl-item{margin:6px 0 10px 10px}.pl-inote{font-size:12px;color:#37474f;margin:2px 0 4px}.r-bad td{background:#fff1f0}.r-att td{background:#fffaf0}
@@ -711,7 +725,20 @@ function executive(xs,m){
  if(grid.length)$('[data-products]').innerHTML='<h3>Customer और item की लागत · ₹ प्रति बॉक्स</h3><small>Factory cost = पेपर + Mfg ₹/box। FG Qty से पहले Boardline Qty पर अनुमान है। महीने की बदलती दरों का औसत उत्पादन मात्रा से लिया जाता है। Full cost में freight और sales/admin भी शामिल हैं। केवल मिलान वाले WO का अनुमान है। ↓ लक्ष्य से कम मार्जिन है। सुझाया भाव = कुल लागत ÷ (1 − लक्ष्य मार्जिन)।</small>'+table('Customer / Item|Jobs|Extra kg|Paper|Mfg ₹/box|Factory cost|Full cost|बिक्री|Margin|लक्ष्य भाव|न्यूनतम प्लान / MOQ|Owner action',grid);
  out+='<h3>मालिक के निर्णय</h3>'+table('टीम|जाँच और निर्णय',[['Costing / Accounts','ग्राहक और आइटम की लागत में पेपर, conversion, freight और overhead मिलाएँ।'],['Planning','Item BOM के GSM, ply और kg/box को approved specification से मिलाएँ।'],['Sales','कम मार्जिन वाले आइटम का लक्ष्य भाव देखें। मंजूरी के बाद ही selling price बदलें।'],['Sales + Planning','छोटे ऑर्डर में setup खर्च देखकर MOQ तय करें। प्लान मात्रा को ग्राहक के PO से मिलाएँ।'],['Design + Boardline','Box size, UPS और deckle पर trim kg की तुलना करें। मंजूर गुणवत्ता बनाए रखते हुए trial करें।']])+'<p><small>दर, costing और action इस ब्राउज़र में सेव होते हैं। Verified बचत Accounts की दर्ज रकम है। इसे संभावित बचत में नहीं जोड़ा गया है।</small></p>';dec.innerHTML=out
 }
- function render(){try{renderOwner()}finally{localize()}}
+ function render(){
+ const areas=['[data-brief]','[data-monthly]','[data-trend]','[data-decisions]','[data-products]','[data-body]'];
+ const saved=areas.map(s=>{const root=$(s);return {
+ open:Array.from(root.querySelectorAll('details'),d=>d.open),
+ scroll:Array.from(root.querySelectorAll('section'),e=>[e.scrollLeft,e.scrollTop])
+ }});
+ try{renderOwner()}finally{
+ localize();
+ areas.forEach((s,i)=>{const root=$(s),prior=saved[i];
+ root.querySelectorAll('details').forEach((d,k)=>{if(prior.open[k])d.open=true});
+ root.querySelectorAll('section').forEach((e,k)=>{const xy=prior.scroll[k];if(xy){e.scrollLeft=xy[0];e.scrollTop=xy[1]}});
+ });
+ }
+ }
  function renderOwner(){
  start.max=today;$('[data-active]').textContent='आज ₹'+f(effective(today),2);
  $('[data-log]').innerHTML=Object.keys(changes).sort().reverse().map(d=>'<button data-remove-cost="'+d+'">'+dmy(d)+' · ₹'+changes[d]+' ×</button>').join(' ');
@@ -754,6 +781,6 @@ function executive(xs,m){
  const end=new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).toISOString().slice(0,10);
  delete errors[m];try{let d=await ownerMonth(m,end>today?today:end,()=>box.open&&box.isConnected,v=>{$('[data-progress]').textContent='Reading SQL · '+v});cache[m]=d}catch(e){delete cache[m];errors[m]=e.message||'SQL unavailable'}render()
  }}finally{busy=false;$('[data-progress]').textContent='';render()}}
- sel.onchange=()=>{version++;review.value=sel.value===yesterday().slice(0,7)?yesterday():cache[sel.value]?.jobs?.map(j=>j.d).filter(Boolean).sort().pop()||sel.value+'-01';if(!dirty){date.value=review.value;loadRows()}render()};box.ontoggle=()=>{if(box.open)refresh()};$('[data-refresh]').onclick=()=>refresh();$('[data-print]').onclick=()=>window.print();
- localize();const timer=setInterval(()=>{if(!box.isConnected)clearInterval(timer);else if(box.open&&!document.hidden&&!busy&&!fetching)refresh(true)},900000);
+ sel.onchange=()=>{version++;review.value=sel.value===yesterday().slice(0,7)?yesterday():cache[sel.value]?.jobs?.map(j=>j.d).filter(Boolean).sort().pop()||sel.value+'-01';if(!dirty){date.value=review.value;loadRows()}render()};box.ontoggle=e=>{if(e.target===box&&box.open)refresh()};$('[data-refresh]').onclick=()=>refresh();$('[data-print]').onclick=()=>window.print();
+ localize();const timer=setInterval(()=>{if(!box.isConnected)clearInterval(timer);else if(box.open&&!modal.open&&!box.contains(document.activeElement)&&!dirty&&!document.hidden&&!busy&&!fetching)refresh(true)},900000);
 }
