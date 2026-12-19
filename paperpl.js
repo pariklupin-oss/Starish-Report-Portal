@@ -315,7 +315,7 @@ async function dailyPdf(btn){const day=S.day||S.to;if(!day)return;if(btn){btn.di
   doc.save('Paper_PL_Daily_'+day+'.pdf');}
  catch(e){alert(e.message);}finally{if(btn){btn.disabled=false;btn.textContent='⬇ Daily A4 PDF';}}}
 
-async function load(){if(S.busy){S.again=true;return;}S.busy=true;S.again=false;S.err='';draw();const f=S.from,t=S.to;
+async function load(){if(S.busy){S.again=true;return;}S.busy=true;S.again=false;S.err='';S.data=null;draw();const f=S.from,t=S.to;
  try{const d=await rpc('job_paper_pl',{p_from:f,p_to:t});if(S.from===f&&S.to===t){S.data=d;S.from=d.from;S.to=d.to;S.det={};S.open='';}else S.again=true;}
  catch(e){S.err=e.message;}finally{S.busy=false;draw();if(S.again)load();}}
 async function openJob(wo){if(S.open===wo){S.open='';draw();return;}S.open=wo;if(S.det[wo]){draw();return;}S.detBusy=wo;draw();
@@ -401,43 +401,22 @@ function ownerCalc(d,m,end,rates){
  pct:plan?extra*100/plan:null,top:ok.filter(j=>+j.act_kg>+j.exp_kg).sort((a,b)=>(b.act_kg-b.exp_kg)-(a.act_kg-a.exp_kg)).slice(0,8),
  mismatch:!!excluded||!!shiftOnly||Math.abs(plan-num(s.exp_kg))>Math.max(1,ok.length*.51)||Math.abs(used-num(s.act_kg))>Math.max(1,ok.length*.51)};
 }
-function combineOwner(parts){
- const out={jobs:[],shifts:[],summary:{},mills:[],gsm:[],gaps:[],chunked:true},seen=new Set();
- for(const p of parts){
- if(p.gap){out.gaps.push(p.gap);continue}
- for(const j of p.jobs||[]){if(j.wo&&seen.has(j.wo))out.duplicate=true;if(j.wo)seen.add(j.wo);out.jobs.push(j)}
- out.shifts.push(...(p.shifts||[]));
- for(const k of ['exp_kg','act_kg','rej_kg','proc_kg','gsm_kg','check','nobom','noerp','merged'])out.summary[k]=(out.summary[k]||0)+num(p.summary?.[k])
- }
- for(const [prop,key,base] of [['mills','supplier','kg'],['gsm','tag','exp_kg']]){
- const map=new Map();for(const p of parts)for(const row of p[prop]||[]){
- let v=map.get(row[key])||{[key]:row[key]};
- for(const k of ['kg','plies','wos','exp_kg','act_kg','gsm_kg','proc_kg'])v[k]=(v[k]||0)+num(row[k]);
- v.proc_pct=v[base]?100*v.proc_kg/v[base]:null;map.set(row[key],v)}
- out[prop]=Array.from(map.values())}
- return out
-}
 async function ownerMonth(m,end,active,progress){
- const day=n=>m+'-'+String(n).padStart(2,'0'),parts=[];
- async function read(lo,hi){
  if(!active())throw Error('Paused');
- progress(day(lo)+' – '+day(hi));
+ const start=m+'-01';
+ progress(start+' – '+end);
  try{
- let d=await rpc1('job_paper_pl',{p_from:day(lo),p_to:day(hi)});
+ let d=await rpc1('job_paper_pl',{p_from:start,p_to:end});
  if(typeof d==='string')d=JSON.parse(d);
  if(!d||(!('jobs' in d)&&!('shifts' in d)))throw Error(d?.error||'Missing SQL results');
  if(!Array.isArray(d.jobs??[]))throw Error('Invalid job list');
- d.jobs=d.jobs||[];parts.push(d)
+ if((d.from&&d.from!==start)||(d.to&&d.to!==end))throw Error('SQL returned a different production period');
+ d.jobs=d.jobs||[];return d
  }catch(e){
  if(!/timeout|canceling statement|50[234]|server busy/i.test(e.message))throw e;
- if(hi===lo){ownerMonth.pauseUntil=Date.now()+60000;throw Error('SQL timeout on '+day(lo)+' · paused for 1 minute. Retry with Refresh SQL.')}
- ownerMonth.small=true;const mid=Math.floor((lo+hi)/2);await read(lo,mid);await read(mid+1,hi)
- }}
- const last=+end.slice(-2);
- const size=ownerMonth.small?5:last;
- for(let i=1;i<=last;i+=size)await read(i,Math.min(i+size-1,last));
- if(parts.length>1)ownerMonth.small=true;
- return parts.length===1&&!parts[0].gap?parts[0]:combineOwner(parts)
+ ownerMonth.pauseUntil=Date.now()+60000;
+ throw Error('SQL timeout · '+m+' · retry whole month in 1 minute')
+ }
 }
 function mountOwner(host){
  const box=document.createElement('details');host.prepend(box);
