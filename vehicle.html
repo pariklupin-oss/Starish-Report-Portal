@@ -81,7 +81,8 @@ function piece(it){const s=it.spec;if(!s)return null;const ply=Math.round(num(s.
  const sw=num(s.dk)*10/(num(s.dups)||num(s.ups)||1),sl=num(s.cl)*10/(num(s.cups)||1);
  let a,b,layers,how;
  const fold=cat==='BOX'&&/RSC|FLAP|UNIVERSAL|FOLD/i.test(box);
- if(fold&&sw>0&&sl>0&&sl<7000){a=sl/2;b=sw;layers=2;how='folded box';}
+ if(it.dispatchBOM&&fold&&num(s.l)>0&&num(s.w)>0&&num(s.h)>0){a=num(s.l)+num(s.w)+40;b=num(s.w)+num(s.h);layers=2;how="folded box (BOM)";}
+ else if(fold&&sw>0&&sl>0&&sl<7000){a=sl/2;b=sw;layers=2;how='folded box';}
  else if(fold&&num(s.l)&&num(s.w)&&num(s.h)){a=num(s.l)+num(s.w)+40;b=num(s.w)+num(s.h);layers=2;how='folded box';}
  else if(sw>0&&sl>0&&sl<7000){a=sl;b=sw;layers=1;how=cat==='BOARD'?'flat board':'flat sheet';}
  else if(num(s.l)&&num(s.w)){a=num(s.l);b=num(s.w);layers=1;how='flat';}else return null;
@@ -336,7 +337,7 @@ window.suggestDispatch=async (groups,names,payload,routing)=>{
  if(code&&hits.length!==1)hits=exact(await rpc('dsp_items',{p_customer:route.customer,p_q:null}))
  const it=hits.length===1?hits[0]:boardFromName(names?.get(customer)?.get(code)||'')
  if(!it||!piece(it))missing.push(code||'item code missing')
- else {if(hits.length!==1)estimated=true;list.push({it:{...it,code},qty})}
+ else {if(hits.length!==1)estimated=true;list.push({it:{...it,code,dispatchBOM:hits.length===1},qty})}
  }
  if(missing.length){result.push(customer+' — Check item / dimensions · '+missing.join(', '));continue}
  const {trucks}=plan(list);
