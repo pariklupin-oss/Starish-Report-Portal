@@ -173,7 +173,7 @@ export function mountJobStatus(el){if(!el)return;root=el;root.classList.add('js-
 
 // Isolated planning entry point. No job-status session or code is requested.
 export async function openDispatchPlan(host,owner,manager){
- const m=await import('./dispatch-quantities.js?v=vehicle-split1')
+ const m=await import('./dispatch-quantities.js?v=loading21')
  if(!host.isConnected)return
  host.textContent=''
  m.mount(host,owner,null,null,null,()=>rpc('pv3_list_jobs',{}),null,rpc,manager)
