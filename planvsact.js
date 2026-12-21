@@ -40,7 +40,7 @@ function daily(rows,invoices){
  const days=new Map()
  function get(date){
  const key=String(date).slice(0,10)
- if(!days.has(key))days.set(key,{date:key,planned:false,p:new Set(),a:new Set(),missing:0,blank:0,plan:0,actual:0,met:0,invoice:false,unpl:0})
+ if(!days.has(key))days.set(key,{date:key,planned:false,slots:new Set(),p:new Set(),a:new Set(),missing:0,blank:0,plan:0,actual:0,met:0,invoice:false,unpl:0})
  return days.get(key)
  }
  for(const r of rows){
@@ -48,7 +48,7 @@ function daily(rows,invoices){
  if(r.planned){
  if(!r.plan_veh?.length)d.missing++
  d.planned=true
- for(const v of r.plan_veh||[]){const n=plate(v);if(n)d.p.add(n);else d.missing++}
+ for(const v of r.plan_veh||[]){const n=plate(v);if(n)d.p.add(n);else {d.missing++;if(/^V\d+$/.test(v?.type))d.slots.add(v.type)}}
  }
  for(const i of r.items||[]){
  const p=r.planned?Math.max(0,num(i.plan)):0,a=Math.max(0,num(i.actual))
@@ -80,12 +80,12 @@ function kpis(rows){
  const valid=plan>0&&days.every(d=>!d.planned||d.valid)
  const k=(v,l)=>'<div class="kpi"><b>'+v+'</b><small>'+l+'</small></div>'
  const has=days.some(d=>d.planned)
- const pv=sum(d=>d.p.size),pending=sum(d=>d.pending),blank=sum(d=>d.missingActual)
+ const pv=sum(d=>d.p.size+d.slots.size),pending=sum(d=>d.pending),blank=sum(d=>d.missingActual)
  const list=a=>a.length?a.map(esc).join(', '):'—'
  return '<div class="kpis">'+[
  k(has?pv+(pending?' + ?':''):'—','Planned vehicles'),
  k(sum(d=>d.a.size)+(blank?' + ?':''),'Actual vehicles'),
- k(has?sum(d=>d.matched.length):'—','Matched vehicles'),
+ k(has&&!pending?sum(d=>d.matched.length):'—','Matched vehicles'),
  k(has&&!blank&&!pending?sum(d=>d.absent.length):'—','Planned, not dispatched'),
  k(has&&!pending&&!blank?sum(d=>d.planned?d.extra.length:0):'—','Unplanned vehicles'),
  k(has?fmt(plan):'—','Planned qty'),k(fmt(actual),'Actual invoice qty'),
@@ -93,17 +93,17 @@ function kpis(rows){
  k(valid?(100*met/plan).toFixed(1)+'%':'—','Dispatch achievement'),
  k(valid?fmt(sum(d=>d.planned?d.unpl:0)):'—','Qty outside plan'),
  k(valid?rows.filter(r=>r.planned&&status(r).k==='ok').length+' / '+rows.filter(r=>r.planned).length:'—','Customer plans met')
- ].join('')+'</div><p class="muted">One registration per day, across customers. Repeat trips count once. ? = missing or incomplete number. Achievement counts only matching item quantities up to plan. Days without a saved plan are excluded from comparisons.</p>'+
+ ].join('')+'</div><p class="muted">One registration per day, plus numbered groups awaiting registration. Repeat trips count once. ? = missing or incomplete number. Achievement counts only matching item quantities up to plan. Days without a saved plan are excluded from comparisons.</p>'+
  (S.warn?'<p class="tag wait">'+esc(S.warn)+'</p>':'')+
  '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Plan / Actual vehicles</th><th>Matched</th><th>Planned only</th><th>Actual only</th><th>Plan / Invoice qty</th><th>Pending qty</th><th>Achievement</th></tr></thead><tbody>'+
- days.map(d=>'<tr><td>'+esc(dmy(d.date))+'</td><td>'+(d.planned?d.p.size+(d.pending?' + ?':''):'No plan')+' / '+d.a.size+(d.missingActual?' + ?':'')+'</td><td>'+list(d.matched)+'</td><td>'+list(d.absent)+'</td><td>'+list(d.extra)+'</td><td>'+(d.planned?fmt(d.plan):'—')+' / '+fmt(d.actual)+'</td><td>'+(d.valid?fmt(d.plan-d.met):d.planned?'Check invoice sync':'—')+'</td><td>'+(d.valid&&d.plan?(100*d.met/d.plan).toFixed(1)+'%':'—')+'</td></tr>').join('')+
+ days.map(d=>'<tr><td>'+esc(dmy(d.date))+'</td><td>'+(d.planned?d.p.size+d.slots.size+(d.pending?' + ?':''):'No plan')+' / '+d.a.size+(d.missingActual?' + ?':'')+'</td><td>'+list(d.matched)+'</td><td>'+list(d.absent)+'</td><td>'+(d.pending?'Awaiting registrations':list(d.extra))+'</td><td>'+(d.planned?fmt(d.plan):'—')+' / '+fmt(d.actual)+'</td><td>'+(d.valid?fmt(d.plan-d.met):d.planned?'Check invoice sync':'—')+'</td><td>'+(d.valid&&d.plan?(100*d.met/d.plan).toFixed(1)+'%':'—')+'</td></tr>').join('')+
  '</tbody></table></div><p class="muted">Vehicle numbers are provisional where ? appears. Click a customer below for item-wise pending qty.</p>'
 }
 function draw(){const el=S.root;if(!el)return;
   const rows=S.rows.filter(r=>S.f==='all'||status(r).k===S.f||(S.f==='gap'&&['part','miss'].includes(status(r).k)));
   const chip=(v,l)=>`<button type="button" data-f="${v}" class="${S.f===v?'on':''}">${l}</button>`;
   el.innerHTML=CSS+`<div class="pva"><div class="card"><h2>Dispatch Plan vs Actual</h2>
-  <p class="muted">Plan = saved SQL plan. Actual = same-day invoices. Loading sheets are shown separately.</p>
+  <p class="muted">SQL daily plan · Includes items awaiting vehicles. Actual = same-day invoices. Loading sheets are shown separately.</p>
   <div class="bar"><label>From<input type="date" id="pvaFrom" value="${S.from}"></label><label>To<input type="date" id="pvaTo" value="${S.to}"></label>
   <button type="button" id="pvaGo">${S.busy?'Loading…':'Show'}</button><button type="button" class="secondary" id="pvaCsv">Download CSV</button>
   <a class="secondary" href="../Loading-Timestamp/#plan" target="_blank" rel="noopener" style="padding:6px 10px;border:1px solid #cfd8dc;border-radius:8px;text-decoration:none">Open Dispatch Planning ↗</a></div>
@@ -174,13 +174,6 @@ async function load(){
  const raw=await rpc('dsp_dayplan_get',{p_date:date})
  mergePlan(rows,date,raw)
  }catch(e){throw Error('SQL plan unavailable for '+date+' · '+e.message)}
-
-
-
-
-
-
-
 
  }))
  }
