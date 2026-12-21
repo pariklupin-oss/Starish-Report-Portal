@@ -520,7 +520,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  save(true);draw();return
  }
  if((Object.keys(plan.mark).length||printRows().length)&&!confirm('Replace this date’s review and clear its decisions and print selections? Download any approved CSV first.'))return
- plan={rows,source,mark:{},qty2:true};save();draw()
+ plan={rows,source,mark:{},qty2:true};save(simple);draw()
  }
  async function refresh(){
  if(simple){board.inert=false;showPlan.disabled=false}
