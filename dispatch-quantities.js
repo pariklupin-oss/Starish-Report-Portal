@@ -1231,16 +1231,25 @@ export function dispatchPDF(day,cols,rows,stamp){
  }
  lines.push(line);return lines
  }
- const pages=[[]];let used=0
- font(9)
- for(const row of rows){
- const cells=row.map((v,i)=>String(v).split('\n').flatMap(line=>wrap(line,edges[i+1]-edges[i]-12)))
- const height=Math.max(31,12+11*Math.max(...cells.map(c=>c.length)))
- if(height>434)throw Error('Please shorten the note for row '+row[0])
- const vehicle=cols.length===6?row[4]:''
- if(used+height>434||(used&&pages.at(-1).vehicle!==vehicle)){pages.push([]);used=0}
- pages.at(-1).vehicle=vehicle
- pages.at(-1).push({cells,height,group:cols.length===6&&/^V\d/.test(row[4])?JSON.stringify([row[0],row[4]]):null});used+=height
+ const pages=[[]];let used=0,prepared,size=9
+ const packed=cols.length===6
+ for(const pt of packed?[9,8.5,8,7.5,7]:[9]){
+ size=pt;font(pt)
+ prepared=rows.map(row=>{
+ const cells=row.map((v,i)=>{
+ const value=packed&&i===4?String(v).replace(/\n/g,' · '):String(v)
+ return value.split('\n').flatMap(line=>wrap(line,edges[i+1]-edges[i]-12))
+ })
+ const count=Math.max(...cells.map(c=>c.length))
+ const height=packed?Math.max(2*pt+3,6+(pt+2)*count):Math.max(31,12+11*count)
+ return {cells,height,group:packed&&/^V\d/.test(row[4])?JSON.stringify([row[0],row[4]]):null}
+ })
+ if(prepared.reduce((total,r)=>total+r.height,0)<=434)break
+ }
+ for(const row of prepared){
+ if(row.height>434)throw Error('Please shorten the note for '+row.cells[0].join(' '))
+ if(used+row.height>434){pages.push([]);used=0}
+ pages.at(-1).push(row);used+=row.height
  }
  let bytes=0;const parts=[],offsets=[0],enc=new TextEncoder()
  function add(v){const b=typeof v==='string'?enc.encode(v):v;parts.push(b);bytes+=b.length}
@@ -1252,15 +1261,15 @@ export function dispatchPDF(day,cols,rows,stamp){
  font(10,true);label('STARISH   /   DISPATCH PLANNING',26,24,green);label('PAGE '+(i+1)+' / '+pages.length,741,24)
  font(18,true);label((dispatch?'Dispatch plan  |  ':'FG verification  |  ')+day,26,47)
  font(10,true);label(rows.length+' selected   |   Plan qty '+rows.reduce((a,r)=>a+Number(r[3]),0).toLocaleString('en-IN'),570,47)
- font(10,true);if(dispatch)label((page.vehicle||'Pending').replace('\n','  ·  ')+'   /   '+(page.vehicle==='Pending'?'Unassigned items':page[0].cells[0][0]).slice(0,58),26,65,green)
+ font(9,true);if(dispatch)label(new Set(rows.map(r=>r[0])).size+' customers   |   Vehicle-wise load plan',26,65,green)
  else label('FG Manager: check oldest stock first. Gap = Plan Qty minus verified qty. Blank means unchecked.',26,65)
  label(stamp,570,65,green)
  ctx.fillStyle=navy;ctx.fillRect(26,76,790,24);font(9,true)
  cols.forEach((col,j)=>label(col,edges[j]+6,91,'white'))
- let y=100;font(9);ctx.strokeStyle='#b6cbd1';ctx.lineWidth=0.45
+ let y=100;font(size);ctx.strokeStyle='#b6cbd1';ctx.lineWidth=0.45
  page.forEach(({cells,height},index)=>{
  ctx.fillStyle=index%2?'#eff6f7':'white';ctx.fillRect(26,y,790,height)
- cells.forEach((lines,j)=>{if(j===4&&page[index].group)return;ctx.strokeRect(edges[j],y,edges[j+1]-edges[j],height);lines.forEach((line,k)=>label(line,edges[j]+6,y+15+11*k))})
+ cells.forEach((lines,j)=>{if(j===4&&page[index].group)return;ctx.strokeRect(edges[j],y,edges[j+1]-edges[j],height);lines.forEach((line,k)=>label(line,edges[j]+6,y+(packed?size+4:15)+(size+2)*k))})
  y+=height
  })
  if(cols.length===6){
@@ -1269,7 +1278,7 @@ export function dispatchPDF(day,cols,rows,stamp){
  const first=page[m];let h=first.height,k=m+1
  if(first.group){while(k<page.length&&page[k].group===first.group)h+=page[k++].height
  ctx.fillStyle='#e2f3ef';ctx.fillRect(edges[4],top,edges[5]-edges[4],h);ctx.strokeRect(edges[4],top,edges[5]-edges[4],h)
- first.cells[4].forEach((s,i)=>label(s,edges[4]+5,top+h/2+3+(i-(first.cells[4].length-1)/2)*11,green))}
+ first.cells[4].forEach((s,i)=>label(s,edges[4]+5,top+h/2+3+(i-(first.cells[4].length-1)/2)*(size+2),green))}
  top+=h;m=k
  }
  }
