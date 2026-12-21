@@ -25,6 +25,7 @@ const CSS=`<style>
 </style>`;
 
 function status(r){const items=r.items||[],plan=items.reduce((a,i)=>a+num(i.plan),0),act=items.reduce((a,i)=>a+num(i.actual),0);
+  if(r.checkSync)return {k:'wait',t:'Check invoice sync',plan,act};
   if(!r.planned)return {k:'un',t:'Not planned',plan,act};
   const today=iso(new Date());if(!act)return r.date>=today?{k:'wait',t:'Waiting',plan,act}:{k:'miss',t:'Not dispatched',plan,act};
   const met=items.reduce((a,i)=>a+Math.min(num(i.plan),num(i.actual)),0),p=plan?met/plan:0;
@@ -91,7 +92,7 @@ function kpis(rows){
  k(valid?fmt(plan-met):'—','Pending item qty'),
  k(valid?(100*met/plan).toFixed(1)+'%':'—','Dispatch achievement'),
  k(valid?fmt(sum(d=>d.planned?d.unpl:0)):'—','Qty outside plan'),
- k(has?rows.filter(r=>r.planned&&status(r).k==='ok').length+' / '+rows.filter(r=>r.planned).length:'—','Customer plans met')
+ k(valid?rows.filter(r=>r.planned&&status(r).k==='ok').length+' / '+rows.filter(r=>r.planned).length:'—','Customer plans met')
  ].join('')+'</div><p class="muted">One registration per day, across customers. Repeat trips count once. ? = missing or incomplete number. Achievement counts only matching item quantities up to plan. Days without a saved plan are excluded from comparisons.</p>'+
  (S.warn?'<p class="tag wait">'+esc(S.warn)+'</p>':'')+
  '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Plan / Actual vehicles</th><th>Matched</th><th>Planned only</th><th>Actual only</th><th>Plan / Invoice qty</th><th>Pending qty</th><th>Achievement</th></tr></thead><tbody>'+
@@ -125,6 +126,35 @@ function csv(){const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const L=[['Da
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+L.join('\n')],{type:'text/csv'}));a.download=`dispatch_plan_vs_actual_${S.from}_${S.to}.csv`;a.click();}
 
 let serial=0
+function mergePlan(rows,date,raw){
+ const norm=v=>String(v??'').trim().toUpperCase()
+ const dayRows=rows.filter(r=>r.date===date)
+ for(const r of dayRows){
+ r.planned=false;r.plan_veh=[]
+ r.items=(r.items||[]).filter(i=>num(i.actual)).map(i=>({...i,plan:0}))
+ }
+ for(const [customer,g] of Object.entries(raw||{})){
+ if(!g?.items)throw Error('Unexpected saved data')
+ const codes=Object.keys(g.items).filter(k=>num(g.items[k])>0)
+ if(!codes.length)continue
+ let r=dayRows.find(x=>!x.planned&&norm(x.customer)===norm(customer))
+ if(!r){r={date,customer,items:[]};rows.push(r)}
+ r.planned=true
+ const groups=new Map()
+ let pending=false
+ for(const code of codes){
+ const meta=g.meta?.[code],qty=num(g.items[code])
+ let item=r.items.find(i=>norm(i.code)===norm(code))
+ if(!item){item={code,name:meta?.name||code,actual:0};r.items.push(item)}
+ item.plan=num(item.plan)+qty
+ if(!meta?.parts?.length){pending=true;continue}
+ meta.parts.forEach(([v],j)=>groups.set(v,meta.vehicleNumbers?.[j]||groups.get(v)||''))
+ }
+ r.plan_veh=[...groups].map(([v,no])=>({type:'V'+v,no}))
+ if(!groups.size&&g.trucks?.length)r.plan_veh=g.trucks.map(t=>({type:t.group||t.vehicle,no:t.vehicle_no||t.no}))
+ else if(pending)r.plan_veh.push({type:'Unassigned',no:''})
+ }
+}
 async function load(){
  const id=++serial,from=S.from,to=S.to
  S.busy=true;S.err='';S.rows=[];S.invoices=[];S.warn='';draw()
@@ -134,26 +164,29 @@ async function load(){
  if(id!==serial)return
  if(report.status==='rejected')throw report.reason
  const rows=report.value||[]
- const dates=[...new Set(rows.filter(r=>r.planned).map(r=>r.date))]
+ const dates=[]
+ for(let t=Date.parse(from);t<=Date.parse(to);t+=86400000)dates.push(new Date(t).toISOString().slice(0,10))
  let warning=''
  for(let i=0;i<dates.length;i+=4){
  if(id!==serial)return
  await Promise.all(dates.slice(i,i+4).map(async date=>{
  try{
  const raw=await rpc('dsp_dayplan_get',{p_date:date})
- for(const r of rows.filter(r=>r.date===date&&r.planned)){
- const g=raw?.[r.customer],groups=new Map()
- if(!g?.meta)continue
- const codes=Object.keys(g.items||{})
- if(!codes.length||!codes.every(k=>g.meta[k]?.parts?.length))continue
- for(const k of codes)g.meta[k].parts.forEach(([v],j)=>groups.set(v,g.meta[k].vehicleNumbers?.[j]||groups.get(v)||''))
- r.plan_veh=[...groups].map(([v,no])=>({type:'V'+v,no}))
- }
- }catch{warning='Saved group details unavailable. Check planned numbers.'}
+ mergePlan(rows,date,raw)
+ }catch(e){throw Error('SQL plan unavailable for '+date+' · '+e.message)}
+
+
+
+
+
+
+
+
  }))
  }
  if(id!==serial)return
  S.rows=rows;S.invoices=inv.value||[];S.warn=inv.status==='rejected'?'Daily Dispatch unavailable. Showing SQL invoice records only.':warning
+ const inconsistent=new Set(daily(rows,S.invoices).filter(d=>d.planned&&!d.valid).map(d=>d.date));for(const r of rows)r.checkSync=inconsistent.has(r.date)
  }catch(e){if(id===serial)S.err=e.message}
  if(id===serial){S.busy=false;draw()}
 }
