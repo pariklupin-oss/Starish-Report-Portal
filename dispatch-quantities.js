@@ -82,7 +82,7 @@ export function suggestions(d){
  for(const [list,old] of [[d.jobs||[],false],[d.old||[],true]])for(const x of list){
   const customer=String(x.customer||'').trim(),code=String(x.code||'').trim().toUpperCase(),name=String(x.model||x.name||'').trim()
   const qty=Number(old?x.stock:x.fg_now),wo=String(x.wo||'').trim(),jc=String(x.jc||'').trim(),date=String(x.date||'').slice(0,10)
-  if(old&&!(qty>0))continue
+  if(old&&!customer&&!code)continue
   if(!customer&&!code&&!name&&!wo&&!jc)continue
   const id=JSON.stringify([customer.toUpperCase().replace(/\s+/g,' '),code&&!/^(NIL|NA|N\/A|-)$/.test(code)?code:[code,name,wo||jc]])
   let r=map.get(id)
@@ -95,7 +95,7 @@ export function suggestions(d){
     r[6].push({produced:x.produced,pendingStage:x.pendingStage,progress:x.progress,date,jc,wo,qty:Number(x.plan)||0,name,origin:x.origin||"Plan vs FG"})
    }
    if(x.fg_now!=null&&x.fg_now!==''&&Number.isFinite(qty)){r[3]=Math.max(0,qty);r[7]=true}
-  }else if(!r[7]){r[3]=qty;r[7]=true}
+  }else if(!r[7]&&x.stock!=null&&String(x.stock).trim()&&Number.isFinite(qty)){r[3]=qty;r[7]=true}
  }
  return [...map.values()].sort((a,b)=>a[0].localeCompare(b[0])||a[2].localeCompare(b[2]))
 }
@@ -154,8 +154,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  find.append($('clear'))
  more.append($('verify'),$('csv'),$('past').parentElement,$('copyNext'),$('comparePlan'),$('resetPlan'),$('undoPlan'),$('vehicles'),$('guide').nextElementSibling)
  $('guide').hidden=true;$('tot').after(fleet)
- $('scope').options[0].text='Production + saved items'
- $('scope').add(new Option('All items including FG','all'))
+ $('scope').options[0].text='All customer products'
+
  $('jcSearch').oninput=$('codeSearch').oninput=filter
  const columns=document.createElement('div')
  columns.id='columns';columns.textContent='Show columns'
@@ -385,7 +385,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const c=$('customer').value.trim().toLowerCase(),i=$('item').value.trim().toLowerCase()
  shown=[];plan.rows.forEach((x,j)=>{const scope=$('scope').value,date=$('planDate').value,has=!!x[6]?.length
  const jc=$('jcSearch').value.trim().toLowerCase(),code=$('codeSearch').value.trim().toLowerCase()
- const ok=(!code||x[2].toLowerCase().includes(code))&&(!jc||[jobCards(x),...(x[6]||[]).flatMap(p=>[p.jc,p.wo])].some(v=>String(v||'').toLowerCase().includes(jc)))&&(!verify||plan.mark[x[5]]?.n>0)&&match(x,c,i)&&(!date||x[6]?.some(p=>p.date===date))&&((!scope&&(has||plan.mark[x[5]]?.n>0))||scope==='all'||(scope==='mine'&&(plan.mark[x[5]]?.n>0||plan.printFlags?.[x[5]]))||(scope==='app'&&x[6]?.some(p=>p.origin?.startsWith('App')&&(!date||p.date===date)))||(scope==='plan'&&has)||(scope==='old'&&!has&&x[3]>0)||(scope==='stock'&&x[3]>0)||(scope==='check'&&has&&!x[3]));$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals();if(lines.length)displayInvoices()
+ const ok=(!code||x[2].toLowerCase().includes(code))&&(!jc||[jobCards(x),...(x[6]||[]).flatMap(p=>[p.jc,p.wo])].some(v=>String(v||'').toLowerCase().includes(jc)))&&(!verify||plan.mark[x[5]]?.n>0)&&match(x,c,i)&&(!date||x[6]?.some(p=>p.date===date))&&((!scope)||scope==='all'||(scope==='mine'&&(plan.mark[x[5]]?.n>0||plan.printFlags?.[x[5]]))||(scope==='app'&&x[6]?.some(p=>p.origin?.startsWith('App')&&(!date||p.date===date)))||(scope==='plan'&&has)||(scope==='old'&&!has&&x[3]>0)||(scope==='stock'&&x[3]>0)||(scope==='check'&&has&&!x[3]));$('rows').rows[j].hidden=!ok;if(ok)shown.push(x)});totals();if(lines.length)displayInvoices()
  }
  function cards(x){
  const preferred=$('planDate').value
@@ -521,7 +521,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  plan={rows,source,mark:{},qty2:true};save();draw()
  }
  async function refresh(){
- const id=++version;$('load').disabled=true
+ const id=++version;$('load').disabled=true;catalog.clear();readDirectory()
  if(!fetchRows){
  try{
  const [prod,fg]=await Promise.allSettled([fetchProduction(),sql('dsp_items',{p_customer:null,p_q:null})])
@@ -531,8 +531,9 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  let note='Production unavailable. '
  try{data=productionPlans(prod.value,day,data,day<today?day:today);note='Production App · '+data.appCount+' job cards. '}catch{}
  if(!data.old.length)note+='FG list unavailable. '
- const rows=suggestions(data)
- for(const row of rows){const it=stockIndex.get(row[2]);if(it&&it.stock!=null&&it.stock!==''&&Number.isFinite(+it.stock)){row[3]=+it.stock;row[7]=true}}
+ const history=(Array.isArray(prod.value)?prod.value:[]).map(r=>r?.data||{}).filter(d=>d.Customer&&d['Item Code']&&d['Model Name']).map(d=>({customer:d.Customer,code:d['Item Code'],model:d['Model Name']}))
+ const rows=suggestions({...data,old:[...data.old,...history]})
+ for(const row of rows){const it=stockIndex.get(row[2]);if(it&&customerKey(it.customer)===customerKey(row[0])&&it.stock!=null&&it.stock!==''&&Number.isFinite(+it.stock)){row[3]=+it.stock;row[7]=true}}
  if(rows.length)replace(rows,note+'Check current FG before loading.')
  else $('source').textContent=note+'No items returned. Retry refresh.'
  }catch(e){$('source').textContent=e.message}
@@ -849,6 +850,27 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
   previous(panel,owner,fetchRows,close.onclick,fetchDay,fetchProduction)
   panel.shadowRoot?.querySelector('#file')?.closest('label')?.remove()
  }
+ const customerKey=v=>String(v||'').trim().toUpperCase().replace(/\s+/g,' ')
+ const catalog=new Map()
+ let directory=[]
+ function readDirectory(){
+ if(!sql)return
+ const v=version
+ Promise.resolve().then(()=>sql('dsp_customers',{})).then(list=>{
+ if(v!==version||!Array.isArray(list))return
+ directory=list.map(x=>String(x.customer||'').trim()).filter(Boolean)
+ if($('party'))addNames($('party'))
+ }).catch(()=>{})
+ }
+ function addNames(select){
+ const names=new Map(Array.from(select.options,o=>[customerKey(o.value),o.value]))
+ for(const c of [...new Set(plan.rows.map(x=>x[0]))].sort().concat(directory))if(!names.has(customerKey(c))){
+ names.set(customerKey(c),c);select.add(new Option(c,c))
+ }
+ }
+ function customerRows(list,c){
+ return suggestions({old:list.filter(x=>customerKey(x.customer)===customerKey(c)).map(x=>({...x,customer:c}))})
+ }
  let activeV=1,classic=false,slot={}
  const board=document.createElement('section'),mode=document.createElement('button')
  board.id='truck';$('tot').after(board);tools.append(mode)
@@ -898,9 +920,9 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!routes.has(activeV)&&slot.v!==activeV)activeV=Math.min(...routes.keys(),routes.size?Infinity:1)
  const customer=routes.get(activeV)||(slot.v===activeV?slot.customer:'')||''
  const key=groupKey(customer,activeV)
- const items=plan.rows.filter(x=>x[0]===customer)
+ const items=plan.rows.filter(x=>customerKey(x[0])===customerKey(customer))
  const part=x=>partsOf(x).find(p=>p[0]===activeV)?.[1]||0
- const loaded=items.filter(part)
+ const loaded=items.filter(x=>x[0]===customer&&part(x))
  const remaining=plan.rows.filter(x=>plan.mark[x[5]]?.n&&!validSplit(partsOf(x),plan.mark[x[5]].n))
  board.innerHTML=`<div class="bar">
  <label>1 · Vehicle<select id="trip"></select></label>
@@ -913,7 +935,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  <form id="pickForm" class="bar pick"><label>3 · Find item<input type="search" id="lookup" placeholder="Item, job card or code"></label>
  <label>Item / Job card<select required id="choice"></select></label>
  <label>Load Qty<input id="amount" type="number" min="1" step="1" required></label>
- <button id="put">Add item</button></form><div id="detail"></div></div>`
+ <button id="put">Add item</button></form><div id="catalogStatus" role="status"></div><div id="detail"></div></div>`
  const trip=$('trip'),reg=$('reg'),party=$('party'),search=$('lookup'),choice=$('choice'),amount=$('amount')
  for(const v of [...new Set([...routes.keys(),activeV])].sort((a,b)=>a-b)){
  const c=routes.get(v)
@@ -927,7 +949,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(loaded.length){plan.plates??={};plan.plates[key]=reg.value.trim();plan.approved='';save();fleetSig=''}
  else slot={v:activeV,customer,number:reg.value}
  }
- for(const c of [...new Set(plan.rows.map(x=>x[0]))].sort())party.add(new Option(c,c))
+ addNames(party);if(customer&&!Array.from(party.options).some(o=>o.value===customer))party.add(new Option(customer,customer))
  party.value=customer;party.disabled=!!loaded.length
  party.onchange=()=>{slot={v:activeV,customer:party.value,number:reg.value};draw();$('lookup').focus()}
  $('nextTrip').disabled=!loaded.length
@@ -941,6 +963,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const parts=partsOf(x).filter(([v])=>v&&v!==activeV)
  if(n)parts.push([activeV,n])
  const total=parts.reduce((s,p)=>s+p[1],0)
+ if(total&&!plan.rows.some(r=>r[5]===id))plan.rows.push(x)
+ if(total&&!d.n&&customerKey(x[0])===customerKey(customer))x[0]=customer
  if(total)plan.mark[id]={...d,n:total,parts,v:null,physical:'Not checked'}
  else delete plan.mark[id]
  plan.card??={};if(jc)plan.card[id]=jc;if(!total)delete plan.card[id]
@@ -968,6 +992,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  remove.onclick=()=>{if(confirm('Remove '+x[1]+' from V'+activeV+'?'))commit(x,0)}
  actions.append(edit,' ',remove)
  }
+ const aliases=new Map()
  let options=[]
  function preview(){
  const o=options[choice.value],info=$('detail');info.replaceChildren();amount.value=''
@@ -981,14 +1006,14 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  syncTruck()
  }
  function fill(){
- const norm=s=>String(s).toLowerCase().replace(/[\s×*]+/g,t=>t.trim()?'x':'')
+ const norm=s=>String(s).toLowerCase().replace(/[×*]/g,'x').replace(/[\s_.,/()-]+/g,'')
  const q=norm(search.value)
  options=[]
  for(const x of items){
  const js=cards(x)
  for(const jc of partsOf(x).length?[String(jobCards(x)).split(' ')[0]]:js.length?js:['—']){
  const label=x[1]+' · '+x[2]+' · JC '+jc
- if(norm(label).includes(q))options.push({x,jc,label})
+ if([label,aliases.get(x[5]),...(x[6]||[]).flatMap(j=>[j.name,j.wo])].some(t=>norm(t||'').includes(q)))options.push({x,jc,label})
  }}
  choice.replaceChildren(new Option(options.length?'Select item':'No matching items',''),...options.map((o,i)=>new Option(o.label,i)))
  if(options.length===1&&q)choice.selectedIndex=1
@@ -997,6 +1022,32 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  search.oninput=fill;choice.onchange=()=>{preview();amount.focus()}
  $('pickForm').onsubmit=e=>{e.preventDefault();const o=options[choice.value];if(o&&Number.isSafeInteger(+amount.value)&&+amount.value>0)commit(o.x,+amount.value,o.jc==='—'?'':o.jc)}
  fill();syncTruck()
+ if(customer&&sql){
+ const status=$('catalogStatus')
+ status.textContent='Loading customer products…'
+ if(!catalog.has(customer))catalog.set(customer,Promise.resolve().then(()=>sql('dsp_items',{p_customer:customer,p_q:null})).then(list=>{
+ if(!Array.isArray(list))throw Error()
+ return customerRows(list,customer)
+ }))
+ const request=catalog.get(customer)
+ request.then(rows=>{
+ if($('choice')!==choice||catalog.get(customer)!==request)return
+ const prev=options[choice.value],qty=amount.value
+ const byId=new Map(items.map(x=>[x[5],x]))
+ for(const x of rows){
+ const old=byId.get(x[5])
+ if(!old){items.push(x);continue}
+ aliases.set(x[5],x[1])
+ if(x[7]){old[3]=x[3];old[7]=true}
+ }
+ fill()
+ if(prev){choice.value=String(options.findIndex(o=>o.x===prev.x&&o.jc===prev.jc));preview();amount.value=qty}
+ status.textContent=items.length+' products · Includes items without a plan or FG stock'
+ }).catch(()=>{
+ if(catalog.get(customer)===request)catalog.delete(customer)
+ status.textContent='Customer list incomplete. Click Refresh to retry.'
+ })
+ }
  }
 
  openDay()
