@@ -130,7 +130,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  <label>Customer <input type="search" id="customer" list="names" placeholder="Customer name"></label><datalist id="names"></datalist>
  <label>Item <input type="search" id="item" placeholder="JC, WO, code, size or name"></label>
  <button id="clear">Clear filters</button><button id="print">Print selected</button><button id="pdf">Download PDF</button><button id="approve">Confirm verified plan</button><button id="csv">Plan CSV</button>
- <p id="guide"></p><small>Drafts stay in this browser. Save to SQL shares all planned quantities for this date with Vehicle Planner. FG checks stay local. No stock or invoice changes.</small><div id="source"></div>
+ <p id="guide"></p><small>Plan quantities auto-save to SQL, including items awaiting vehicles. Check for SQL confirmation before closing. FG checks stay local.</small><div id="source"></div>
  <details ${typeof fetchDay==="function"?"open":"hidden"} style="border:1px solid #cadde5;padding:10px;margin:10px 0;border-radius:8px"><summary style="cursor:pointer;font-weight:bold">Actual dispatch · ERP invoices</summary>
 <label>Verified FG closing <input type="date" id="closing"></label><button id="invoices">Check invoices</button>
 <small>From the day after verified closing through dispatch date. Item totals across customers. Freight excluded. Verify cancellations and returns. No stock deduction.</small>
@@ -187,7 +187,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const line=document.createElement('div'),b=document.createElement('b'),num=document.createElement('input'),type=document.createElement('span')
  b.textContent=key+' · '+items.length+' items · Qty '+items.reduce((n,t)=>n+t.qty,0)
  num.placeholder='Vehicle number';num.maxLength=20;num.value=plan.plates?.[key]||'';num.setAttribute('aria-label',key+' vehicle number')
- num.oninput=()=>{plan.plates??={};plan.plates[key]=num.value.trim().toUpperCase();plan.approved='';save()}
+ num.oninput=()=>{plan.plates??={};plan.plates[key]=num.value.trim().toUpperCase();plan.approved='';save();queuePlan()}
  type.textContent='Checking BOM…';targets.set(key,type);line.append(b,num,type);fleet.append(line)
  }
  timer=setTimeout(async()=>{if(!host.isConnected||token!==run)return
@@ -203,7 +203,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('past').replaceChildren(new Option('Open saved plan',''),...days.map(d=>new Option(d,d)))
  $('undoPlan').hidden=!localStorage.getItem('backup:'+key)
  }
- function save(keep=false){if(!keep){clearComparison();editNo++;if(sql)$('sqlMessage').textContent=simple?'Draft · Show Plan to save or print.':'Local draft · Save to SQL to share changes.'}try{localStorage.setItem(key,JSON.stringify({...plan,rows:plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]||plan.source.startsWith('Imported')).map(x=>plan.source.startsWith('Imported')?x:[...x.slice(0,3),0,0,x[5],[],false])}));datesMenu();return true}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
+ function save(keep=false){if(!keep){clearComparison();editNo++}try{localStorage.setItem(key,JSON.stringify({...plan,rows:plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]||plan.source.startsWith('Imported')).map(x=>plan.source.startsWith('Imported')?x:[...x.slice(0,3),0,0,x[5],[],false])}));datesMenu();return true}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
  let invoiceVersion=0,lines=[]
  function displayInvoices(){
  const body=$('ilines');body.replaceChildren()
@@ -320,7 +320,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  plates[k]=draft.get(k)
  }
  plan.plates=plates;fleetSig=''
- d.parts=parts.sort((a,b)=>a[0]-b[0]);plan.approved='';save();button();totals();dlg.close()
+ d.parts=parts.sort((a,b)=>a[0]-b[0]);plan.approved='';save();queuePlan();button();totals();dlg.close()
  }
  dlg.onclose=()=>dlg.remove()
  root.append(dlg);paint();dlg.showModal()
@@ -361,7 +361,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const selected=printRows(),count=selected.length
  const pending=verify?[]:selected.filter(x=>plan.mark[x[5]]?.n>0&&!validSplit(partsOf(x),plan.mark[x[5]].n))
  const blocked=!count||!!root.querySelector('#grid input:invalid')
- $('suggest').disabled=verify?broken:blocked||pending.length>0;$('saveSQL').disabled=broken
+ $('suggest').disabled=verify?broken:blocked||pending.length>0;$('saveSQL').disabled=false
  $('approve').disabled=broken
  const marks=Object.values(plan.mark).filter(d=>d.n>0)
  $('print').textContent='Print selected ('+count+')'
@@ -369,7 +369,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('csv').disabled=blocked||pending.length>0
  const checked=marks.filter(d=>d.v!=null)
  showFleet()
- $('tot').textContent=(classic||verify?shown.length+' shown · ':'')+''+marks.length+' planned · Qty '+marks.reduce((n,d)=>n+d.n,0).toLocaleString('en-IN')+(pending.length?' · '+pending.length+' need vehicle groups':'')+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+' · '+(plan.approved?'Confirmed':'Draft')
+ $('tot').textContent=(classic||verify?shown.length+' shown · ':'')+''+marks.length+' planned · Qty '+marks.reduce((n,d)=>n+d.n,0).toLocaleString('en-IN')+(pending.length?' · '+pending.length+' need vehicle groups':'')+(verify?' · FG checked '+checked.length+'/'+marks.length:'')+(plan.approved?' · FG confirmed':'')
  $('approve').hidden=!verify
  $('pdf').textContent=verify?'FG PDF':'PDF'
  $('vehicles').hidden=verify;request++;result.textContent='';$('csv').textContent=verify?'FG CSV':'Plan CSV'
@@ -402,7 +402,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  sel.add(new Option(a[0]+($('planDate').value?'':' (latest)'),''))
  for(const jc of a)sel.add(new Option(jc+' · '+(x[6].find(p=>String(p.jc).trim()===jc)?.date||''),jc))
  const picked=plan.card?.[x[5]];if(picked&&!a.includes(picked))sel.add(new Option(picked+' · saved',picked));sel.value=picked||''
- sel.onchange=()=>{plan.card??={};plan.card[x[5]]=sel.value;plan.approved='';save();totals()}
+ sel.onchange=()=>{plan.card??={};plan.card[x[5]]=sel.value;plan.approved='';save();queuePlan();totals()}
  return sel
  }
  function draw(){
@@ -468,11 +468,11 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  remove.onclick=()=>{
  if(!confirm('Remove '+name+' for '+c+' from '+day+'?'))return
  delete plan.mark[id];if(plan.printFlags)delete plan.printFlags[id];if(plan.card)delete plan.card[id]
- plan.approved='';save();draw()
+ plan.approved='';save();queuePlan();draw()
  }
  }
  function remember(){remove.hidden=!(n.value||tick.checked);plan.printFlags??={};plan.printFlags[id]=tick.checked}
- tick.onchange=()=>{remember();save();totals()}
+ tick.onchange=()=>{remember();save(true);totals()}
  function edit(e){
  if(e.target===n){physical.value='Not checked';v.value='';tick.checked=n.value!=='';remember()}
  update()
@@ -482,7 +482,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(n.value||r.value)plan.mark[id]={parts,physical:physical.value,n:n.validity.valid?Number(n.value):0,v:v.value!==''&&v.validity.valid?Number(v.value):null,r:r.value}
  else delete plan.mark[id]
  labelSplit();showStage()
- plan.approved='';save();totals()
+ plan.approved='';save();queuePlan();totals()
  }
  physical.onchange=n.oninput=v.oninput=r.oninput=edit
  }
@@ -520,7 +520,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  save(true);draw();return
  }
  if((Object.keys(plan.mark).length||printRows().length)&&!confirm('Replace this date’s review and clear its decisions and print selections? Download any approved CSV first.'))return
- plan={rows,source,mark:{},qty2:true};save(simple);draw()
+ plan={rows,source,mark:{},qty2:true};save(true);draw()
  }
  async function refresh(){
  if(simple){board.inert=false;showPlan.disabled=false}
@@ -616,11 +616,16 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('closing').value=localStorage.getItem('starish.cutoff:'+owner+day)||(day==='2026-12-17'?'2026-12-15':'')
  key='starish.dispatch.qty2:'+owner+':'+day
  const old=localStorage.getItem(key)
- plan=old?JSON.parse(old):{rows:[],mark:{},source:'No saved review. Refresh Plan + FG.'};if(simple)sqlBase=plan.loadingBase??null;draw()
+ plan=old?JSON.parse(old):{rows:[],mark:{},source:'No saved review. Refresh Plan + FG.'};sqlBase=plan.loadingBase??null;draw()
  if(!plan.source.startsWith('Imported')){
  const rev=editNo
  const ready=refresh(),stamp=version
- if(simple&&!Object.keys(plan.mark).length&&!plan.loadingBase){
+ if(sql&&Object.values(plan.mark).some(d=>d.n>0)){
+ if(plan.syncPending||(!plan.loadingBase&&day===today))queuePlan()
+ else if(!plan.loadingBase)syncMessage('Local draft · Save plan to SQL',true)
+ else syncMessage('Local copy · Open SQL plan for latest changes')
+ }
+ if(sql&&!Object.keys(plan.mark).length&&!plan.loadingBase){
  board.inert=true;showPlan.disabled=true
  ready.then(()=>{if(version===stamp&&rev===editNo&&!Object.keys(plan.mark).length)return shared(false)})
  .finally(()=>{if(version===stamp){board.inert=false;showPlan.disabled=false}})
@@ -677,6 +682,65 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  box.replaceChildren(day+' · '+(plan.approved?'FG confirmed':'Draft')+' · Plan '+rows.reduce((a,r)=>a+r[2],0)+' · Matched invoice qty '+rows.reduce((a,r)=>a+(Number(r[3])||0),0)+' · Check '+rows.filter(r=>r[3]==='Check').length+' items. Job Status only (45-day request). Same customer, code and date. Repeated invoice numbers counted once per item. Check missing or split invoices in ERP.',table)
  }catch(e){if(id===comparisonId)box.textContent='Cannot check invoices · '+e.message}
  }
+ const pendingWrites=new Map()
+ function syncMessage(message,bad=false){
+ const msg=$('sqlMessage')
+ msg.textContent=message;msg.style.color=bad?'#a93419':'#096b62'
+ }
+ function queuePlan(now=false){
+ if(!sql||verify)return
+ let out
+ try{
+ if(root.querySelector('#grid input:invalid'))throw Error('Check quantities')
+ out=packDay()
+ }catch(e){syncMessage('Not saved to SQL · '+e.message,true);return}
+ const entries=unpackDay(out)
+ const date=day,k=key
+ let task=pendingWrites.get(k)
+ if(task){clearTimeout(task.timer);task.next=null}
+ if(!entries.length){if(!task?.running)pendingWrites.delete(k);syncMessage('Empty draft. Use Delete plan to clear a shared plan.',true);return}
+ if(!task){task={base:sqlBase};pendingWrites.set(k,task)}
+ task.next={out,entries,rev:editNo}
+ plan.syncPending=true;save(true)
+ syncMessage('Saving '+entries.length+' items to SQL…')
+ const start=async()=>{
+ if(task.running||!task.next)return
+ task.running=true
+ const {out,entries,rev}=task.next;task.next=null
+ const report=(v,b)=>{if(k===key&&host.isConnected&&!task.next)syncMessage(v,b)}
+ try{
+ const read=async()=>{const data=await sql('dsp_dayplan_get',{p_date:date})??{};unpackDay(data);return data}
+ let remote=await read()
+ const base=JSON.stringify(remote),prior=unpackDay(remote)
+ if(JSON.stringify(prior)!==JSON.stringify(entries)){
+ if((prior.length||task.base!==null)&&base!==task.base)throw Error('Shared plan changed. Open saved plan before editing.')
+ if(prior.some(([c,code])=>remote[c].meta?.[code]?.source!=='dispatch-portal'))throw Error('Legacy plan protected')
+ if(task.next)return
+ if(JSON.stringify(await read())!==base)throw Error('SQL plan changed. Reopen saved plan.')
+ if(task.next)return
+ await sql('dsp_dayplan_save',{p_date:date,p_day:out})
+ remote=await read()
+ if(JSON.stringify(unpackDay(remote))!==JSON.stringify(entries))throw Error('Read-back differs. Check saved plan.')
+ }
+ task.base=JSON.stringify(remote)
+ const local=JSON.parse(localStorage.getItem(k)||'null')
+ if(k===key&&host.isConnected){
+ sqlBase=task.base;plan.loadingBase=task.base;plan.syncPending=!!task.next||rev!==editNo
+ save(true)
+ }else if(local&&local.syncPending&&local.loadingBase===task.originalBase){
+ local.loadingBase=task.base;local.syncPending=!!task.next;localStorage.setItem(k,JSON.stringify(local))
+ }
+ report('SQL saved and checked · '+date+' · '+entries.length+' items · Qty '+entries.reduce((n,e)=>n+e[2],0).toLocaleString('en-IN'))
+ }catch(e){report('Not confirmed in SQL · '+(e.message||'Retry Save plan'),true)}
+ finally{
+ task.running=false
+ if(task.next)task.timer=setTimeout(start,100)
+ else pendingWrites.delete(k)
+ }
+ }
+ task.originalBase=plan.loadingBase
+ task.timer=setTimeout(start,now?0:500)
+ }
  function packDay(){
  const out=Object.create(null)
  for(const x of plan.rows){
@@ -687,9 +751,14 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const group=out[customer]??={items:Object.create(null),meta:Object.create(null),trucks:[]}
  if(group.items[code])throw Error('Duplicate '+code)
  group.items[code]=n
- const parts=partsOf(x)
- if(!validSplit(parts,n))throw Error('Fix vehicle split for '+name)
- group.meta[code]={customer,code,name,jc:jobCards(x),source:'dispatch-portal',parts,vehicleNumbers:parts.map(([v])=>plan.plates?.[groupKey(customer,v)]||'')}
+ const raw=partsOf(x),parts=validSplit(raw,n)?raw:null
+ for(const [v,qty] of parts||[]){
+ let truck=group.trucks.find(t=>t.group==='V'+v)
+ if(!truck){truck={group:'V'+v,vehicle_no:plan.plates?.[groupKey(customer,v)]||'',vehicle:'V'+v,items:[]};group.trucks.push(truck)}
+ truck.items.push({code,name,qty})
+ }
+
+ group.meta[code]={customer,code,name,jc:jobCards(x),source:'dispatch-portal',parts,vehicleNumbers:(parts||[]).map(([v])=>plan.plates?.[groupKey(customer,v)]||'')}
  }
  return out
  }
@@ -706,6 +775,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  return rows.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))
  }
  async function shared(write){
+ if(pendingWrites.has(key))return syncMessage('SQL save in progress. Please wait.',true)
  const date=day,rev=editNo,msg=$('sqlMessage')
  const current=()=>day===date&&rev===editNo&&host.isConnected
  const read=async()=>{const d=(await sql('dsp_dayplan_get',{p_date:date}))??{};unpackDay(d);return d}
@@ -730,30 +800,30 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  const before=plan;plan=next
  if(!save()){plan=before;return}
- fleetSig='';sqlBase=base;if(simple){plan.loadingBase=base;save(true)}switchPlan(true);msg.textContent='Opened SQL · '+date+' · '+list.length+' items';return
+ fleetSig='';sqlBase=base;{plan.loadingBase=base;plan.syncPending=false;save(true)}switchPlan(true);msg.textContent='Opened SQL · '+date+' · '+list.length+' items';return
  }
- if(root.querySelector('#grid input:invalid'))throw Error('Check quantities first.')
- const out=packDay(),entries=unpackDay(out)
- if(!entries.length)throw Error('Enter plan quantities first. Clearing a draft does not delete SQL data.')
- if((list.length||sqlBase!==null)&&base!==sqlBase)throw Error('Shared plan exists or changed. Open SQL plan before editing.')
- if(list.some(([c,k])=>old[c].meta?.[k]?.source!=='dispatch-portal'))throw Error('Existing Vehicle Planner plan protected. Edit it in Vehicle Planner.')
- if(!confirm('Save '+entries.length+' items including filtered rows for '+date+' to the shared SQL day plan? '+(list.length?'This replaces the shared plan for this date.':''))){msg.textContent='Draft only.';return}
- msg.textContent='Calculating vehicles…'
- await suggestLoads(true,out)
- if(!current())return
- for(const [c,g] of Object.entries(out))for(const t of g.trucks)t.vehicle_no=plan.plates?.[c+' · '+t.group]||''
- if(JSON.stringify(await read())!==base)throw Error('Shared plan changed. Reopen before saving.')
- if(!current())return
- await sql('dsp_dayplan_save',{p_date:date,p_day:out})
- const saved=await read()
- if(!current())return
- if(JSON.stringify(unpackDay(saved))!==JSON.stringify(entries))throw Error('SQL verification failed. Check the shared plan before retrying.')
- sqlBase=JSON.stringify(saved);if(simple){plan.loadingBase=sqlBase;save(true)}
- msg.textContent='SQL saved and checked · '+date+' · '+entries.length+' items'+(Object.values(out).some(g=>g.trucks.length<new Set(Object.values(g.meta).flatMap(m=>m.parts.map(p=>p[0]))).size)?' · Check missing vehicles.':'')
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
  }catch(e){if(current())msg.textContent=e.message}
  finally{$('saveSQL').disabled=$('loadSQL').disabled=false}
  }
- $('saveSQL').onclick=()=>shared(true)
+ $('saveSQL').textContent='Sync to SQL';$('saveSQL').onclick=()=>queuePlan(true)
  $('loadSQL').onclick=()=>shared(false)
  function switchPlan(mine){
  clearExtra();$('planDate').value=''; verify=false;$('customer').value=$('item').value='';$('scope').value=mine?'mine':'';draw()
@@ -762,6 +832,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('addPlan').onclick=()=>{switchPlan(false);$('customer').focus()}
  $('past').onchange=()=>{if($('past').value){$('day').value=$('past').value;openDay();switchPlan(true)}}
  $('resetPlan').onclick=()=>{
+ if(pendingWrites.has(key))return syncMessage('Wait for SQL confirmation',true)
  const count=plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]).length
  if(!count)return alert('No plan to delete on '+day)
  if(!confirm('Delete all '+count+' rows for '+day+' including hidden selections and FG verification? This replaces the previous undo copy for this date. Other dates and ERP will stay unchanged.'))return
@@ -986,7 +1057,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  reg.oninput=()=>{
  reg.value=reg.value.toUpperCase().replace(/[^A-Z0-9]/g,'')
- if(loaded.length){plan.plates??={};plan.plates[key]=reg.value.trim();plan.approved='';save();fleetSig=''}
+ if(loaded.length){plan.plates??={};plan.plates[key]=reg.value.trim();plan.approved='';save();queuePlan();fleetSig=''}
  else slot={v:activeV,customer,number:reg.value}
  }
  addNames(party);if(customer&&!Array.from(party.options).some(o=>o.value===customer))party.add(new Option(customer,customer))
@@ -1056,7 +1127,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  plan.card??={};if(jc)plan.card[id]=jc;if(!total)delete plan.card[id]
  plan.printFlags??={};plan.printFlags[id]=!!total
  plan.plates??={};plan.plates[key]=reg.value.trim()
- slot={v:activeV,customer,number:reg.value};plan.approved='';save();draw();$('lookup').focus()
+ slot={v:activeV,customer,number:reg.value};plan.approved='';save();queuePlan();draw();$('lookup').focus()
  }
  function metrics(x,jc){
  const jobs=(x[6]||[]).filter(j=>String(j.jc)===jc||(!j.jc&&x[6].length===1))
@@ -1066,7 +1137,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  for(const x of loaded){
  const row=$('cargo').insertRow(),id=x[5],tick=document.createElement('input')
  tick.title='Print this item on all assigned vehicles';tick.type='checkbox';tick.checked=plan.printFlags?.[id]??true
- tick.onchange=()=>{plan.printFlags??={};plan.printFlags[id]=tick.checked;save();draw()}
+ tick.onchange=()=>{plan.printFlags??={};plan.printFlags[id]=tick.checked;save(true);draw()}
  row.insertCell().append(tick)
  const jc=String(jobCards(x)).split(' ')[0]
  row.insertCell().textContent=x[1]+' · '+x[2];row.insertCell().textContent=jc
@@ -1224,6 +1295,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  }
  async function deleteLoadingPlan(){
+ if(pendingWrites.has(key))return syncMessage('SQL save in progress. Please wait.',true)
  const date=day,localKey=key,rev=editNo,msg=$('sqlMessage')
  const read=async()=>{const d=await sql('dsp_dayplan_get',{p_date:date})??{};unpackDay(d);return d}
  const current=()=>date===day&&rev===editNo&&key===localKey&&host.isConnected
@@ -1299,7 +1371,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const tr=tbody.insertRow()
  for(const val of [x[1]+' · '+x[2],jobCards(x),qty])tr.insertCell().textContent=val
  }
- $('saveSQL').disabled=!rows.length||rows.some(t=>!t.v)
+ $('saveSQL').disabled=!rows.length
  $('print').textContent='Print';$('pdf').textContent='Download PDF'
  }
 
