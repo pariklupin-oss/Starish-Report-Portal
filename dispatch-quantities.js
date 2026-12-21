@@ -887,6 +887,12 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  function customerRows(list,c){
  return suggestions({old:list.filter(x=>sameName(x.customer,c)).map(x=>({...x,customer:c}))})
  }
+ const presetVehicles=[
+ ['KA51AF6847','32 ft'],['KA51AJ2150','32 ft'],['KA51AJ2149','22 ft'],
+ ['KA51AA7207','22 ft'],['KA51AB7778','22 ft'],['KA51C1224','22 ft'],
+ ['KA51B2362','14 ft'],['KA51AH6449','Shivyaa'],['KA51AH6450','Shivyaa']
+ ]
+ const plateId=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'')
  let activeV=1,classic=false,slot={}
  const board=document.createElement('section'),mode=document.createElement('button')
  board.id='truck';$('tot').after(board);tools.append(mode)
@@ -946,7 +952,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const remaining=plan.rows.filter(x=>plan.mark[x[5]]?.n&&!validSplit(partsOf(x),plan.mark[x[5]].n))
  board.innerHTML=`<div class="bar">
  <label>1 · Vehicle<select id="trip"></select></label>
- <label>Vehicle number<input id="reg" maxlength="20" placeholder="KA51AB7778"></label>
+ <label>Vehicle number<select id="fleetPick"><option value="">Select vehicle</option><option value="other">Other transport / Number pending</option></select></label>
+ <label id="externalPlate" hidden>Other vehicle number<input id="reg" maxlength="20" placeholder="Enter now or later" autocomplete="off"></label>
  <label>2 · Customer<input type="search" id="partyText" placeholder="Type customer name" autocomplete="off"></label><select hidden id="party"><option value="">Select customer</option></select>
  <button id="nextTrip">Complete &amp; add vehicle</button></div>
  <div hidden class="matches" role="listbox" id="partyList"></div><div id="unplaced" class="warn"></div>
@@ -964,8 +971,21 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  trip.value=activeV
  trip.onchange=()=>{activeV=+trip.value;slot={};draw()}
  reg.value=loaded.length?plan.plates?.[key]||'':slot.number||''
+ const fleetPick=$('fleetPick'),externalPlate=$('externalPlate')
+ for(const [plate,size] of presetVehicles)fleetPick.add(new Option(plate+' · '+size,plate))
+ const preset=presetVehicles.find(([plate])=>plate===plateId(reg.value))
+ fleetPick.value=preset?.[0]||(reg.value||slot.external||loaded.length?'other':'')
+ externalPlate.hidden=fleetPick.value!=='other'
+ fleetPick.onchange=()=>{
+ const manual=fleetPick.value==='other'
+ externalPlate.hidden=!manual
+ reg.value=manual?'':fleetPick.value
+ reg.oninput()
+ slot.external=manual
+ if(manual)reg.focus()
+ }
  reg.oninput=()=>{
- reg.value=reg.value.toUpperCase()
+ reg.value=reg.value.toUpperCase().replace(/[^A-Z0-9]/g,'')
  if(loaded.length){plan.plates??={};plan.plates[key]=reg.value.trim();plan.approved='';save();fleetSig=''}
  else slot={v:activeV,customer,number:reg.value}
  }
@@ -1011,7 +1031,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const row=list.children[pos];row.setAttribute('aria-selected','true');input.setAttribute('aria-activedescendant',row.id);row.scrollIntoView({block:'nearest'})
  }
  }
- picker(partyText,party,$('partyList'),true,()=>{slot={v:activeV,customer:party.value,number:reg.value};draw();$('lookup').focus()})
+ picker(partyText,party,$('partyList'),true,()=>{slot={v:activeV,customer:party.value,number:reg.value,external:fleetPick.value==='other'};draw();$('lookup').focus()})
  if(simple){
  const scroll=document.createElement('div'),table=$('cargo').closest('table')
  scroll.className='cargoScroll';table.before(scroll);scroll.append(table)
@@ -1262,7 +1282,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(group!==last){
  last=group
  const title=document.createElement('h3')
- title.textContent=[v?'V'+v:'Unassigned',plan.plates?.[key]||'Number pending',x[0]].join('  ·  ')
+ title.textContent=[v?'V'+v:'Unassigned',plan.plates?.[key]||'Number pending',presetVehicles.find(([p])=>p===plateId(plan.plates?.[key]))?.[1],x[0]].filter(Boolean).join('  ·  ')
  const table=document.createElement('table')
  table.innerHTML='<thead><tr><th>Item / Code</th><th>Job card</th><th>Load qty</th></tr></thead>'
  const editVehicle=document.createElement('button')
