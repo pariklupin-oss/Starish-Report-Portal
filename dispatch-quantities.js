@@ -1179,7 +1179,21 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  tools.append(showPlan)
  review.id='review';review.hidden=true;board.after(review)
  review.innerHTML='<div id="overview"></div><div class="actions"></div>'
- review.lastElementChild.append($('saveSQL'),$('print'),$('pdf'))
+ review.lastElementChild.append($('saveSQL'),$('print'),$('pdf'),$('resetPlan'),$('undoPlan'))
+ $('resetPlan').textContent='Delete plan'
+ $('resetPlan').style.background='#a33326'
+ $('undoPlan').textContent='Restore draft'
+ $('resetPlan').onclick=deleteLoadingPlan
+ $('undoPlan').onclick=()=>{
+ const backup=localStorage.getItem('backup:'+key)
+ if(!backup||!confirm('Restore the deleted draft for '+day+' on this device? This replaces the local draft only. Use Save plan to share it.'))return
+ const restored=JSON.parse(backup),ids=new Set(plan.rows.map(x=>x[5]))
+ const previous=plan
+ plan={...restored,loadingBase:sqlBase,rows:plan.rows.concat(restored.rows.filter(x=>!ids.has(x[5])))}
+ if(!save()){plan=previous;return}
+ activeV=1;slot={};fleetSig='';draw()
+ $('sqlMessage').textContent='Restored draft. Choose Save plan to share.'
+ }
  $('saveSQL').textContent='Save plan'
  showPlan.onclick=()=>{
  if(review.hidden&&$('amount')?.value){alert('Add or update the item before viewing the plan.');return}
@@ -1189,9 +1203,58 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!review.hidden)overview()
  }
  }
+ async function deleteLoadingPlan(){
+ const date=day,localKey=key,rev=editNo,msg=$('sqlMessage')
+ const read=async()=>{const d=await sql('dsp_dayplan_get',{p_date:date})??{};unpackDay(d);return d}
+ const current=()=>date===day&&rev===editNo&&key===localKey&&host.isConnected
+ const old=localStorage.getItem(localKey)
+ if(!old||JSON.stringify(JSON.parse(old).mark)!==JSON.stringify(plan.mark))return alert('Draft changed. Reopen this date first.')
+ if($('loadSQL').disabled||$('load').disabled)return alert('Please wait for the current operation to finish.')
+ host.inert=true
+ let submitted=false
+ try{
+ const remote=await read(),entries=unpackDay(remote),base=JSON.stringify(remote)
+ if(!current())return
+ if(entries.length&&base!==sqlBase)throw Error('Shared plan changed. Use Options → Open saved plan to review it before deleting.')
+ if(entries.length&&Object.values(remote).some(g=>!Object.keys(g.items).length||Object.keys(g.items).some(k=>g.meta?.[k]?.source!=='dispatch-portal')))throw Error('This plan contains legacy Vehicle Planner data. Deletion blocked.')
+ const count=printRows().length
+ if(!entries.length&&!count)throw Error('No plan to delete.')
+ if(!confirm('Delete plan for '+date+'? '+(entries.length?'This clears '+entries.length+' shared SQL items for everyone and the local draft.':'Only this local draft will be cleared.')+' Other dates, loading logs, FG and invoices stay unchanged. Restore draft will recover the '+(entries.length?'saved plan':'local draft')+' on this device, replacing the previous recovery copy.'))return
+ if(entries.length&&JSON.stringify(await read())!==base)throw Error('Shared plan changed. Reopen the saved plan.')
+ if(!current()||localStorage.getItem(localKey)!==old)throw Error('Draft changed. Reopen before deleting.')
+ let backup=old
+ if(entries.length){
+ const copy={rows:[],mark:{},plates:{},card:{},source:plan.source,qty2:true}
+ for(const [c,k,n,name,jc,parts,nums] of entries){
+ const row=suggestions({jobs:[{customer:c,code:k,model:name}]})[0]
+ copy.rows.push(row);copy.mark[row[5]]={n,parts}
+ if(jc&&jc!=='—')copy.card[row[5]]=String(jc).replace(/ \(latest\)$/,'')
+ parts?.forEach(([v],i)=>{if(nums[i])copy.plates[groupKey(c,v)]=nums[i]})
+ }
+ backup=JSON.stringify(copy)
+ if(count)localStorage.setItem('draft-before-delete:'+localKey,old)
+ }
+ localStorage.setItem('backup:'+localKey,backup)
+ if(entries.length){
+ submitted=true
+ await sql('dsp_dayplan_save',{p_date:date,p_day:{}})
+ const after=await read()
+ if(Object.keys(after).length)throw Error('Shared plan is still present.')
+ }
+ if(!current()||localStorage.getItem(localKey)!==old)throw Error('Draft changed during deletion. Check the saved plan.')
+ const prior=plan
+ plan={rows:plan.rows,source:plan.source,mark:{},qty2:true}
+ if(!save()){plan=prior;return}
+ sqlBase=null;slot={};activeV=1;fleetSig=''
+ review.hidden=true;showPlan.textContent='Show Plan'
+ draw();msg.textContent='Plan deleted for '+date+'. Show Plan → Restore draft to recover.'
+ }catch(e){msg.textContent=(submitted?'Deletion not confirmed. Check the saved plan. ':'')+e.message}
+ finally{host.inert=false}
+ }
  function overview(){
  const target=$('overview');target.replaceChildren()
  const rows=assigned(printRows(),true)
+ $('resetPlan').disabled=!rows.length&&(!sqlBase||sqlBase==='{}')
  if(!rows.length)target.textContent='No items yet. Choose Edit plan to add an item.'
  let last,tbody
  for(const {x,v,key,qty} of rows){
@@ -1202,6 +1265,15 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  title.textContent=[v?'V'+v:'Unassigned',plan.plates?.[key]||'Number pending',x[0]].join('  ·  ')
  const table=document.createElement('table')
  table.innerHTML='<thead><tr><th>Item / Code</th><th>Job card</th><th>Load qty</th></tr></thead>'
+ const editVehicle=document.createElement('button')
+ editVehicle.textContent=v?'Edit V'+v:'Assign vehicle'
+ editVehicle.style.cssText='margin-left:16px;background:white;color:#14334a;padding:5px 10px'
+ editVehicle.onclick=()=>{
+ activeV=v||Math.max(0,...rows.map(r=>r.v||0))+1
+ slot={v:activeV,customer:x[0],number:plan.plates?.[key]||''}
+ review.hidden=true;showPlan.textContent='Show Plan';draw();board.scrollIntoView({block:'nearest'})
+ }
+ title.append(editVehicle)
  tbody=table.createTBody();target.append(title,table)
  }
  const tr=tbody.insertRow()
