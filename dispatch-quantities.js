@@ -531,7 +531,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  let note='Production unavailable. '
  try{data=productionPlans(prod.value,day,data,day<today?day:today);note='Production App · '+data.appCount+' job cards. '}catch{}
  if(!data.old.length)note+='FG list unavailable. '
- const history=(Array.isArray(prod.value)?prod.value:[]).map(r=>r?.data||{}).filter(d=>d.Customer&&d['Item Code']&&d['Model Name']).map(d=>({customer:d.Customer,code:d['Item Code'],model:d['Model Name']}))
+ const history=(Array.isArray(prod.value)?prod.value:[]).map(r=>r?.data||{}).filter(d=>d.Customer&&d['Item Code']).map(d=>({customer:d.Customer,code:d['Item Code'],model:d['Model Name']||d['Item Name']||d['Item Description']||''}))
  const rows=suggestions({...data,old:[...data.old,...history]})
  for(const row of rows){const it=stockIndex.get(row[2]);if(it&&customerKey(it.customer)===customerKey(row[0])&&it.stock!=null&&it.stock!==''&&Number.isFinite(+it.stock)){row[3]=+it.stock;row[7]=true}}
  if(rows.length)replace(rows,note+'Check current FG before loading.')
@@ -852,11 +852,11 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  const customerKey=v=>String(v||'').trim().toUpperCase().replace(/\s+/g,' ')
  const catalog=new Map()
- let directory=[]
+ let directory=[],directoryReady=Promise.resolve()
  function readDirectory(){
  if(!sql)return
  const v=version
- Promise.resolve().then(()=>sql('dsp_customers',{})).then(list=>{
+ directoryReady=Promise.resolve().then(()=>sql('dsp_customers',{})).then(list=>{
  if(v!==version||!Array.isArray(list))return
  directory=list.map(x=>String(x.customer||'').trim()).filter(Boolean)
  if($('party'))addNames($('party'))
@@ -868,8 +868,12 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  names.set(customerKey(c),c);select.add(new Option(c,c))
  }
  }
+ function sameName(a,b){
+ const norm=v=>customerKey(v).replace(/[.\s_-]/g,'')
+ return !!norm(a)&&norm(a)===norm(b)
+ }
  function customerRows(list,c){
- return suggestions({old:list.filter(x=>customerKey(x.customer)===customerKey(c)).map(x=>({...x,customer:c}))})
+ return suggestions({old:list.filter(x=>sameName(x.customer,c)).map(x=>({...x,customer:c}))})
  }
  let activeV=1,classic=false,slot={}
  const board=document.createElement('section'),mode=document.createElement('button')
@@ -935,7 +939,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  <form id="pickForm" class="bar pick"><label>3 · Find item<input type="search" id="lookup" placeholder="Item, job card or code"></label>
  <label>Item / Job card<select required id="choice"></select></label>
  <label>Load Qty<input id="amount" type="number" min="1" step="1" required></label>
- <button id="put">Add item</button></form><div id="catalogStatus" role="status"></div><div id="detail"></div></div>`
+ <button id="put">Add item</button></form><div id="moreMatches"></div><div id="catalogStatus" role="status"></div><div id="detail"></div></div>`
  const trip=$('trip'),reg=$('reg'),party=$('party'),search=$('lookup'),choice=$('choice'),amount=$('amount')
  for(const v of [...new Set([...routes.keys(),activeV])].sort((a,b)=>a-b)){
  const c=routes.get(v)
@@ -992,7 +996,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  remove.onclick=()=>{if(confirm('Remove '+x[1]+' from V'+activeV+'?'))commit(x,0)}
  actions.append(edit,' ',remove)
  }
- const aliases=new Map()
+ const aliases=new Map(),sqlHits=new Set()
  let options=[]
  function preview(){
  const o=options[choice.value],info=$('detail');info.replaceChildren();amount.value=''
@@ -1013,20 +1017,55 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const js=cards(x)
  for(const jc of partsOf(x).length?[String(jobCards(x)).split(' ')[0]]:js.length?js:['—']){
  const label=x[1]+' · '+x[2]+' · JC '+jc
- if([label,aliases.get(x[5]),...(x[6]||[]).flatMap(j=>[j.name,j.wo])].some(t=>norm(t||'').includes(q)))options.push({x,jc,label})
+ if(sqlHits.has(x[5])||[label,aliases.get(x[5]),...(x[6]||[]).flatMap(j=>[j.name,j.wo])].some(t=>norm(t||'').includes(q)))options.push({x,jc,label})
  }}
  choice.replaceChildren(new Option(options.length?'Select item':'No matching items',''),...options.map((o,i)=>new Option(o.label,i)))
  if(options.length===1&&q)choice.selectedIndex=1
  preview()
  }
- search.oninput=fill;choice.onchange=()=>{preview();amount.focus()}
+ const extra=$('moreMatches')
+ let timerSearch,seq=0
+ async function searchCatalog(query,token){
+ try{
+ const list=await sql('dsp_items',{p_customer:null,p_q:query})
+ if(token!==seq||$('choice')!==choice)return
+ if(!Array.isArray(list))throw Error()
+ const found=customerRows(list,customer)
+ const prior=options[choice.value],value=amount.value
+ for(const x of found){
+ sqlHits.add(x[5])
+ if(!items.some(y=>y[5]===x[5])){items.push(x)}
+ else aliases.set(x[5],x[1])
+ }
+ fill()
+ if(prior){choice.value=String(options.findIndex(o=>o.x===prior.x&&o.jc===prior.jc));preview();amount.value=value}
+ extra.replaceChildren()
+ if(options.length)return
+ const others=[...new Set(list.map(x=>String(x.customer||'').trim()).filter(n=>n&&!sameName(n,customer)))]
+ extra.textContent=others.length?'Matching items listed under '+others.slice(0,5).join(' / ')+'. Check customer before planning.':'No matching item returned for this customer.'
+ }catch{if(token===seq)extra.textContent='SQL search unavailable. Retry search.'}
+ }
+ search.oninput=()=>{
+ sqlHits.clear();fill();clearTimeout(timerSearch);seq++;extra.replaceChildren()
+ const q=search.value.trim()
+ if(sql&&q.length>=3){
+ extra.textContent='Checking SQL items…'
+ const token=seq
+ timerSearch=setTimeout(()=>searchCatalog(q,token),400)
+ }
+ };choice.onchange=()=>{preview();amount.focus()}
  $('pickForm').onsubmit=e=>{e.preventDefault();const o=options[choice.value];if(o&&Number.isSafeInteger(+amount.value)&&+amount.value>0)commit(o.x,+amount.value,o.jc==='—'?'':o.jc)}
  fill();syncTruck()
  if(customer&&sql){
  const status=$('catalogStatus')
  status.textContent='Loading customer products…'
- if(!catalog.has(customer))catalog.set(customer,Promise.resolve().then(()=>sql('dsp_items',{p_customer:customer,p_q:null})).then(list=>{
- if(!Array.isArray(list))throw Error()
+ if(!catalog.has(customer))catalog.set(customer,Promise.resolve().then(async()=>{
+ await directoryReady
+ const names=[...new Set([customer,...directory,...plan.rows.map(x=>x[0])].filter(n=>sameName(n,customer)))]
+ const results=await Promise.all(names.map(n=>sql('dsp_items',{p_customer:n,p_q:null})))
+ return results.flat()
+ }).then(list=>{
+ if(!Array.isArray(list)||list.some(x=>!x))throw Error()
  return customerRows(list,customer)
  }))
  const request=catalog.get(customer)
