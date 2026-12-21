@@ -28,24 +28,84 @@ function status(r){const items=r.items||[],plan=items.reduce((a,i)=>a+num(i.plan
   if(!r.planned)return {k:'un',t:'Not planned',plan,act};
   const today=iso(new Date());if(!act)return r.date>=today?{k:'wait',t:'Waiting',plan,act}:{k:'miss',t:'Not dispatched',plan,act};
   const met=items.reduce((a,i)=>a+Math.min(num(i.plan),num(i.actual)),0),p=plan?met/plan:0;
-  return p>=0.95?{k:'ok',t:'As planned',plan,act,p}:{k:'part',t:'Partly',plan,act,p};}
+  return p>=1?{k:'ok',t:'As planned',plan,act,p}:{k:'part',t:'Partly',plan,act,p};}
 const vehTxt=a=>(a||[]).map(v=>typeof v==='string'?v:((v.type||'?')+(v.no?' ('+v.no+')':''))).join(', ')||'—';
 
-function kpis(rows){const pl=rows.filter(r=>r.planned);let plan=0,met=0,act=0,unpl=0,pv=0,av=0;
-  rows.forEach(r=>{(r.items||[]).forEach(i=>{if(r.planned){plan+=num(i.plan);met+=Math.min(num(i.plan),num(i.actual));if(!num(i.plan))unpl+=num(i.actual);}else unpl+=num(i.actual);act+=num(i.actual);});
-    if(r.planned)pv+=(r.plan_veh||[]).length;av+=(r.act_veh||[]).length;});
-  const ok=pl.filter(r=>status(r).k==='ok').length;
-  const k=(v,l)=>`<div class="kpi"><b>${v}</b><small>${l}</small></div>`;
-  return `<div class="kpis">${k(pl.length,'Customer plans')}${k(plan?Math.round(met/plan*100)+'%':'—','Plan qty dispatched')}${k(pl.length?ok+' / '+pl.length:'—','Plans met fully')}${k(pv+' / '+av,'Vehicles planned / used')}${k(fmt(plan),'Planned qty')}${k(fmt(act),'Invoiced qty')}${k(fmt(unpl),'Qty sent without plan')}</div>`;}
-
+const plate=v=>{
+ const s=String(typeof v==='string'?v:v?.no||v?.vehicle_no||v?.vehicleNo||'').toUpperCase().replace(/[^A-Z0-9]/g,'')
+ return /^[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}$/.test(s)?s:''
+}
+function daily(rows,invoices){
+ const days=new Map()
+ function get(date){
+ const key=String(date).slice(0,10)
+ if(!days.has(key))days.set(key,{date:key,planned:false,p:new Set(),a:new Set(),missing:0,blank:0,plan:0,actual:0,met:0,invoice:false,unpl:0})
+ return days.get(key)
+ }
+ for(const r of rows){
+ const d=get(r.date)
+ if(r.planned){
+ if(!r.plan_veh?.length)d.missing++
+ d.planned=true
+ for(const v of r.plan_veh||[]){const n=plate(v);if(n)d.p.add(n);else d.missing++}
+ }
+ for(const i of r.items||[]){
+ const p=r.planned?Math.max(0,num(i.plan)):0,a=Math.max(0,num(i.actual))
+ d.plan+=p;d.actual+=a;d.met+=Math.min(p,a);if(!p)d.unpl+=a
+ }
+ for(const v of r.act_veh||[]){const n=plate(v);if(n)d.a.add(n);else d.blank++}
+ }
+ for(const r of invoices||[]){
+ const d=get(r.date)
+ if(!d.invoice){d.sqlQty=d.actual;d.a.clear();d.blank=0;d.actual=0;d.invoice=true}
+ const n=plate(r.no);if(n)d.a.add(n);else d.blank++
+ d.actual+=Number(String(r.qty??0).replace(/,/g,''))||0
+ }
+ return [...days.values()].sort((a,b)=>a.date.localeCompare(b.date)).map(d=>{
+ const matched=[...d.p].filter(x=>d.a.has(x))
+ const absent=[...d.p].filter(x=>!d.a.has(x))
+ const extra=[...d.a].filter(x=>!d.p.has(x))
+ const pending=d.missing||Number(d.planned&&!d.p.size)
+ const missingActual=d.blank||Number(d.actual>0&&!d.a.size)
+ return {...d,matched,absent,extra,pending,missingActual,valid:d.planned&&(!d.invoice||d.sqlQty===d.actual)}
+ })
+}
+function kpis(rows){
+ if(S.busy||S.err)return ''
+ const days=daily(rows,S.invoices)
+ if(!days.length)return '<p>'+esc(S.warn||'No shared plan or invoice records returned.')+'</p>'
+ const sum=fn=>days.reduce((n,d)=>n+fn(d),0)
+ const plan=sum(d=>d.plan),met=sum(d=>d.met),actual=sum(d=>d.actual)
+ const valid=plan>0&&days.every(d=>!d.planned||d.valid)
+ const k=(v,l)=>'<div class="kpi"><b>'+v+'</b><small>'+l+'</small></div>'
+ const has=days.some(d=>d.planned)
+ const pv=sum(d=>d.p.size),pending=sum(d=>d.pending),blank=sum(d=>d.missingActual)
+ const list=a=>a.length?a.map(esc).join(', '):'—'
+ return '<div class="kpis">'+[
+ k(has?pv+(pending?' + ?':''):'—','Planned vehicles'),
+ k(sum(d=>d.a.size)+(blank?' + ?':''),'Actual vehicles'),
+ k(has?sum(d=>d.matched.length):'—','Matched vehicles'),
+ k(has&&!blank&&!pending?sum(d=>d.absent.length):'—','Planned, not dispatched'),
+ k(has&&!pending&&!blank?sum(d=>d.planned?d.extra.length:0):'—','Unplanned vehicles'),
+ k(has?fmt(plan):'—','Planned qty'),k(fmt(actual),'Actual invoice qty'),
+ k(valid?fmt(plan-met):'—','Pending item qty'),
+ k(valid?(100*met/plan).toFixed(1)+'%':'—','Dispatch achievement'),
+ k(valid?fmt(sum(d=>d.planned?d.unpl:0)):'—','Qty outside plan'),
+ k(has?rows.filter(r=>r.planned&&status(r).k==='ok').length+' / '+rows.filter(r=>r.planned).length:'—','Customer plans met')
+ ].join('')+'</div><p class="muted">One registration per day, across customers. Repeat trips count once. ? = missing or incomplete number. Achievement counts only matching item quantities up to plan. Days without a saved plan are excluded from comparisons.</p>'+
+ (S.warn?'<p class="tag wait">'+esc(S.warn)+'</p>':'')+
+ '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Plan / Actual vehicles</th><th>Matched</th><th>Planned only</th><th>Actual only</th><th>Plan / Invoice qty</th><th>Pending qty</th><th>Achievement</th></tr></thead><tbody>'+
+ days.map(d=>'<tr><td>'+esc(dmy(d.date))+'</td><td>'+(d.planned?d.p.size+(d.pending?' + ?':''):'No plan')+' / '+d.a.size+(d.missingActual?' + ?':'')+'</td><td>'+list(d.matched)+'</td><td>'+list(d.absent)+'</td><td>'+list(d.extra)+'</td><td>'+(d.planned?fmt(d.plan):'—')+' / '+fmt(d.actual)+'</td><td>'+(d.valid?fmt(d.plan-d.met):d.planned?'Check invoice sync':'—')+'</td><td>'+(d.valid&&d.plan?(100*d.met/d.plan).toFixed(1)+'%':'—')+'</td></tr>').join('')+
+ '</tbody></table></div><p class="muted">Vehicle numbers are provisional where ? appears. Click a customer below for item-wise pending qty.</p>'
+}
 function draw(){const el=S.root;if(!el)return;
   const rows=S.rows.filter(r=>S.f==='all'||status(r).k===S.f||(S.f==='gap'&&['part','miss'].includes(status(r).k)));
   const chip=(v,l)=>`<button type="button" data-f="${v}" class="${S.f===v?'on':''}">${l}</button>`;
   el.innerHTML=CSS+`<div class="pva"><div class="card"><h2>Dispatch Plan vs Actual</h2>
-  <p class="muted">Plan = day plan made in the Vehicle Planner (Loading app → Planning). Actual = invoices of the same date. Loading = loading sheets saved in the planner.</p>
+  <p class="muted">Plan = saved SQL plan. Actual = same-day invoices. Loading sheets are shown separately.</p>
   <div class="bar"><label>From<input type="date" id="pvaFrom" value="${S.from}"></label><label>To<input type="date" id="pvaTo" value="${S.to}"></label>
   <button type="button" id="pvaGo">${S.busy?'Loading…':'Show'}</button><button type="button" class="secondary" id="pvaCsv">Download CSV</button>
-  <a class="secondary" href="vehicle.html" target="_blank" rel="noopener" style="padding:6px 10px;border:1px solid #cfd8dc;border-radius:8px;text-decoration:none">Open Vehicle Planner ↗</a></div>
+  <a class="secondary" href="../Loading-Timestamp/#plan" target="_blank" rel="noopener" style="padding:6px 10px;border:1px solid #cfd8dc;border-radius:8px;text-decoration:none">Open Dispatch Planning ↗</a></div>
   ${S.err?`<p class="miss tag">${esc(S.err)}</p>`:''}
   ${kpis(S.rows)}
   <div class="chips bar">${chip('all','All')}${chip('gap','Gaps')}${chip('ok','As planned')}${chip('part','Partly')}${chip('miss','Not dispatched')}${chip('un','Not planned')}${chip('wait','Waiting')}</div>
@@ -53,17 +113,48 @@ function draw(){const el=S.root;if(!el)return;
   ${rows.map((r,ix)=>{const s=status(r),key=r.date+'|'+r.customer,op=S.open[key];
     const sh=(r.sheets||[]).map(x=>`${esc(x.vehicle_no||'—')} · ${esc(x.status||'')}${x.weighment?' · '+fmt(x.weighment)+' kg':''}`).join('<br>')||'—';
     return `<tr><td>${dmy(r.date)}</td><td><a href="#" data-k="${esc(key)}">${op?'▾':'▸'} ${esc(r.customer)}</a></td><td><span class="tag ${s.k}">${s.t}${s.p!=null&&s.k!=='ok'?' '+Math.round(s.p*100)+'%':''}</span></td><td class="n">${fmt(s.plan)}</td><td class="n">${fmt(s.act)}</td><td>${esc(vehTxt(r.plan_veh))}</td><td>${esc(vehTxt(r.act_veh))}</td><td>${sh}</td></tr>`+
-    (op?(r.items||[]).map(i=>{const d=num(i.actual)-num(i.plan);return `<tr class="sub"><td></td><td colspan="2">${esc(i.name||i.code)} <span class="muted">${esc(i.code)}</span></td><td class="n">${i.plan==null?'—':fmt(i.plan)}</td><td class="n">${i.actual==null?'—':fmt(i.actual)}</td><td colspan="3" class="${d<0?'miss':d>0?'un':'ok'} tag" style="display:table-cell">${i.plan==null?'Not in plan':i.actual==null?'Not invoiced':d===0?'OK':(d>0?'+':'')+fmt(d)}</td></tr>`;}).join(''):'');}).join('')}
-  </tbody></table>${rows.length?'':`<p class="empty">${S.busy?'Loading…':'No plans in this date range yet. Plans appear here once the Dispatch Manager makes a day plan in the Vehicle Planner.'}</p>`}</div></div></div>`;
+    (op?(r.items||[]).map(i=>{const d=num(i.actual)-num(i.plan);return `<tr class="sub"><td></td><td colspan="2">${esc(i.name||i.code)} <span class="muted">${esc(i.code)}</span></td><td class="n">${i.plan==null?'—':fmt(i.plan)}</td><td class="n">${i.actual==null?'—':fmt(i.actual)}</td><td colspan="3" class="${d<0?'miss':d>0?'un':'ok'} tag" style="display:table-cell">${i.plan==null?'Not in plan':d<0?'Pending '+fmt(-d):d===0?'OK':'Extra '+fmt(d)}</td></tr>`;}).join(''):'');}).join('')}
+  </tbody></table>${rows.length?'':`<p class="empty">${S.busy?'Loading…':'No SQL item comparisons found for these dates.'}</p>`}</div></div></div>`;
   el.querySelector('#pvaGo').onclick=()=>{S.from=el.querySelector('#pvaFrom').value;S.to=el.querySelector('#pvaTo').value;load();};
   el.querySelector('#pvaCsv').onclick=csv;
   el.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{S.f=b.dataset.f;draw();});
   el.querySelectorAll('[data-k]').forEach(a=>a.onclick=e=>{e.preventDefault();S.open[a.dataset.k]=!S.open[a.dataset.k];draw();});}
 
-function csv(){const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const L=[['Date','Customer','Status','Item code','Item','Plan qty','Invoiced qty','Difference','Planned vehicles','Actual vehicles'].map(q).join(',')];
-  S.rows.forEach(r=>{const s=status(r);(r.items&&r.items.length?r.items:[{}]).forEach(i=>L.push([dmy(r.date),r.customer,s.t,i.code,i.name,i.plan,i.actual,(i.plan!=null||i.actual!=null)?num(i.actual)-num(i.plan):'',vehTxt(r.plan_veh),vehTxt(r.act_veh)].map(q).join(',')));});
+function csv(){const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const L=[['Date','Customer','Status','Item code','Item','Plan qty','Invoiced qty','Difference','Pending qty','Planned vehicles','Actual vehicles'].map(q).join(',')];
+  S.rows.forEach(r=>{const s=status(r);(r.items&&r.items.length?r.items:[{}]).forEach(i=>L.push([dmy(r.date),r.customer,s.t,i.code,i.name,i.plan,i.actual,(i.plan!=null||i.actual!=null)?num(i.actual)-num(i.plan):'',Math.max(0,num(i.plan)-num(i.actual)),vehTxt(r.plan_veh),vehTxt(r.act_veh)].map(q).join(',')));});
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+L.join('\n')],{type:'text/csv'}));a.download=`dispatch_plan_vs_actual_${S.from}_${S.to}.csv`;a.click();}
 
-async function load(){S.busy=true;S.err='';draw();try{S.rows=await rpc('dsp_plan_vs_actual',{p_from:S.from,p_to:S.to})||[];}catch(e){S.err=e.message;S.rows=[];}S.busy=false;draw();}
-
-export function mountPlanVsActual(el){S.root=el;if(!S.to){const t=new Date();S.to=iso(t);S.from=iso(new Date(t.getTime()-6*864e5));}draw();load();}
+let serial=0
+async function load(){
+ const id=++serial,from=S.from,to=S.to
+ S.busy=true;S.err='';S.rows=[];S.invoices=[];S.warn='';draw()
+ try{
+ if(!from||!to||from>to)throw Error('Check report dates.')
+ const [report,inv]=await Promise.allSettled([rpc('dsp_plan_vs_actual',{p_from:from,p_to:to}),S.invoiceReader?S.invoiceReader(from,to):Promise.resolve([])])
+ if(id!==serial)return
+ if(report.status==='rejected')throw report.reason
+ const rows=report.value||[]
+ const dates=[...new Set(rows.filter(r=>r.planned).map(r=>r.date))]
+ let warning=''
+ for(let i=0;i<dates.length;i+=4){
+ if(id!==serial)return
+ await Promise.all(dates.slice(i,i+4).map(async date=>{
+ try{
+ const raw=await rpc('dsp_dayplan_get',{p_date:date})
+ for(const r of rows.filter(r=>r.date===date&&r.planned)){
+ const g=raw?.[r.customer],groups=new Map()
+ if(!g?.meta)continue
+ const codes=Object.keys(g.items||{})
+ if(!codes.length||!codes.every(k=>g.meta[k]?.parts?.length))continue
+ for(const k of codes)g.meta[k].parts.forEach(([v],j)=>groups.set(v,g.meta[k].vehicleNumbers?.[j]||groups.get(v)||''))
+ r.plan_veh=[...groups].map(([v,no])=>({type:'V'+v,no}))
+ }
+ }catch{warning='Saved group details unavailable. Check planned numbers.'}
+ }))
+ }
+ if(id!==serial)return
+ S.rows=rows;S.invoices=inv.value||[];S.warn=inv.status==='rejected'?'Daily Dispatch unavailable. Showing SQL invoice records only.':warning
+ }catch(e){if(id===serial)S.err=e.message}
+ if(id===serial){S.busy=false;draw()}
+}
+export function mountPlanVsActual(el,invoiceReader){S.invoiceReader=invoiceReader;S.root=el;if(!S.to){const t=new Date();S.to=iso(t);S.from=iso(new Date(t.getTime()-6*864e5));}draw();load();}
