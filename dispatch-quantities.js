@@ -30,7 +30,7 @@ function progressOf(entries){
  
  return {progress:parts.join(' → ')||'Stage data unavailable',produced:parts.length?produced:null,pendingStage}
 }
-function productionPlans(records,day,fg,asOf=day){
+function productionPlans(records,day,fg,asOf=day,allCards=false){
  if(!Array.isArray(records)||!records.some(r=>r?.data?.['WO No']))throw Error('Production App unavailable')
  const clean=v=>String(v??'').trim(),upper=v=>clean(v).toUpperCase()
  const dateOf=v=>{
@@ -40,7 +40,7 @@ function productionPlans(records,day,fg,asOf=day){
   const iso=[a.length===2?'20'+a:a,b.padStart(2,'0'),c.padStart(2,'0')].join('-')
   return Number.isFinite(Date.parse(iso))&&new Date(iso).toISOString().slice(0,10)===iso?iso:''
  }
- const start=new Date(Date.parse(asOf)-29*86400000).toISOString().slice(0,10)
+ const start=allCards?'1900-01-01':new Date(Date.parse(asOf)-29*86400000).toISOString().slice(0,10)
  const byWO=new Map(),groups=new Map()
  for(const j of fg.jobs||[]){
   const w=upper(j.wo);if(!w)continue
@@ -66,7 +66,7 @@ function productionPlans(records,day,fg,asOf=day){
   const ref=refs.find(x=>upper(x.model)===upper(j.model))||(refs.length===1?refs[0]:null)
   const planned=j.date||dateOf(ref?.date),date=planned||j.actual
   if(date&&(date<start||date>day))continue
-  if(!date&&!ref){
+  if(!date&&!ref&&!allCards){
    const m=j.wo.match(/^(\d\d)\d\d\/(\d\d)\//)
    if(!m)continue
    const month=String(2000+Number(m[1])+(Number(m[2])<4?1:0))+'-'+m[2]
@@ -109,6 +109,7 @@ export function match(x,c,i){
   (norm(x[2]+' '+x[1]+' '+planLabel(x)).includes(q)||(x[6]||[]).some(p=>norm(p.wo).includes(q)||p.jc===q)||String(x[5])===i)
 }
 export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJobs,sql,manager=true){
+ const simple=host.hasAttribute('data-loading-plan')
  const root=host.attachShadow({mode:'open'}),$=id=>root.getElementById(id)
  const today=new Date(Date.now()+19800000).toISOString().slice(0,10)
  root.innerHTML=`<style>
@@ -202,7 +203,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('past').replaceChildren(new Option('Open saved plan',''),...days.map(d=>new Option(d,d)))
  $('undoPlan').hidden=!localStorage.getItem('backup:'+key)
  }
- function save(keep=false){if(!keep){clearComparison();editNo++;if(sql)$('sqlMessage').textContent='Local draft · Save to SQL to share changes.'}try{localStorage.setItem(key,JSON.stringify({...plan,rows:plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]||plan.source.startsWith('Imported')).map(x=>plan.source.startsWith('Imported')?x:[...x.slice(0,3),0,0,x[5],[],false])}));datesMenu();return true}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
+ function save(keep=false){if(!keep){clearComparison();editNo++;if(sql)$('sqlMessage').textContent=simple?'Draft · Show Plan to save or print.':'Local draft · Save to SQL to share changes.'}try{localStorage.setItem(key,JSON.stringify({...plan,rows:plan.rows.filter(x=>plan.mark[x[5]]||plan.printFlags?.[x[5]]||plan.source.startsWith('Imported')).map(x=>plan.source.startsWith('Imported')?x:[...x.slice(0,3),0,0,x[5],[],false])}));datesMenu();return true}catch{alert('Could not save in this browser. Keep this page open and export the plan.')}}
  let invoiceVersion=0,lines=[]
  function displayInvoices(){
  const body=$('ilines');body.replaceChildren()
@@ -324,7 +325,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  dlg.onclose=()=>dlg.remove()
  root.append(dlg);paint();dlg.showModal()
  }
- function printRows(){return plan.rows.filter(x=>(!verify||plan.mark[x[5]]?.n>0)&&(plan.printFlags?.[x[5]]??(plan.mark[x[5]]?.n>0)))}
+ function printRows(){if(simple)return plan.rows.filter(x=>plan.mark[x[5]]?.n>0);return plan.rows.filter(x=>(!verify||plan.mark[x[5]]?.n>0)&&(plan.printFlags?.[x[5]]??(plan.mark[x[5]]?.n>0)))}
  const result=document.createElement('div')
  result.style.cssText='white-space:pre-line;padding:8px;color:#086a62'
  $('vehicles').append(result)
@@ -348,7 +349,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  frame.hidden=true;result.textContent='Checking selected loads by customer…'
  try{
  const ready=new Promise((resolve,reject)=>{frame.onload=resolve;frame.onerror=reject})
- frame.src='./vehicle.html?suggestOnly=1&v=8';root.append(frame)
+ frame.src=new URL('./vehicle.html?suggestOnly=1&v=8',import.meta.url).href;root.append(frame)
  const rows=await Promise.race([ready.then(()=>frame.contentWindow.suggestDispatch(groups,names,payload,routing)),new Promise((_,reject)=>setTimeout(reject,exporting&&!payload&&!auto?20000:90000))])
  if(id===request)result.textContent=['Estimated per vehicle group · Verify dimensions and rated payload before loading.',...rows].join('\n')
  return new Map([...groups.keys()].map((c,i)=>[c,rows[i].slice(String(c).length+3)]))
@@ -487,6 +488,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  filter()
  renderTruck(routes)
+ if(simple&&!review.hidden){board.hidden=true;overview()}
  }
  $('verify').onclick=()=>{if(root.querySelector('#grid input:invalid'))return alert('Check quantities first.');verify=!verify;$('customer').value=$('item').value='';draw()}
 
@@ -521,6 +523,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  plan={rows,source,mark:{},qty2:true};save();draw()
  }
  async function refresh(){
+ if(simple){board.inert=false;showPlan.disabled=false}
  const id=++version;$('load').disabled=true;catalog.clear();readDirectory()
  if(!fetchRows){
  try{
@@ -529,7 +532,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  let data={jobs:[],old:(Array.isArray(fg.value)?fg.value:[]).map(x=>({...x,model:x.name}))}
  for(const it of data.old){const k=String(it.code||'').trim().toUpperCase();if(!k)continue;stockIndex.set(k,stockIndex.has(k)?null:it)}
  let note='Production unavailable. '
- try{data=productionPlans(prod.value,day,data,day<today?day:today);note='Production App · '+data.appCount+' job cards. '}catch{}
+ try{data=productionPlans(prod.value,day,data,day<today?day:today,simple);note='Production App · '+data.appCount+' job cards. '}catch{}
  if(!data.old.length)note+='FG list unavailable. '
  const history=(Array.isArray(prod.value)?prod.value:[]).map(r=>r?.data||{}).filter(d=>d.Customer&&d['Item Code']).map(d=>({customer:d.Customer,code:d['Item Code'],model:d['Model Name']||d['Item Name']||d['Item Description']||''}))
  const rows=suggestions({...data,old:[...data.old,...history]})
@@ -604,6 +607,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  finally{btn.disabled=false}
  }
  function openDay(){
+ if(simple){board.inert=false;showPlan.disabled=false;review.hidden=true;showPlan.textContent='Show Plan'}
  activeV=1;slot={};classic=false
  clearExtra();$('planDate').value='';fleetSig=''
  $('sqlMessage').textContent='';sqlBase=null;editNo++
@@ -612,8 +616,16 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('closing').value=localStorage.getItem('starish.cutoff:'+owner+day)||(day==='2026-12-17'?'2026-12-15':'')
  key='starish.dispatch.qty2:'+owner+':'+day
  const old=localStorage.getItem(key)
- plan=old?JSON.parse(old):{rows:[],mark:{},source:'No saved review. Refresh Plan + FG.'};draw()
- if(!plan.source.startsWith('Imported'))refresh()
+ plan=old?JSON.parse(old):{rows:[],mark:{},source:'No saved review. Refresh Plan + FG.'};if(simple)sqlBase=plan.loadingBase??null;draw()
+ if(!plan.source.startsWith('Imported')){
+ const rev=editNo
+ const ready=refresh(),stamp=version
+ if(simple&&!Object.keys(plan.mark).length&&!plan.loadingBase){
+ board.inert=true;showPlan.disabled=true
+ ready.then(()=>{if(version===stamp&&rev===editNo&&!Object.keys(plan.mark).length)return shared(false)})
+ .finally(()=>{if(version===stamp){board.inert=false;showPlan.disabled=false}})
+ }
+ }
  }
  function compareJobs(jobs,date){
  const norm=v=>String(v||'').trim().replace(/\s+/g,' ').toUpperCase()
@@ -703,7 +715,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const old=await read(),list=unpackDay(old),base=JSON.stringify(old)
  if(!current())return
  if(!write){
- if(!list.length){msg.textContent='No shared plan for '+date+'. Local draft unchanged.';return}
+ if(!list.length){if(simple){msg.textContent='New plan';return}msg.textContent='No shared plan for '+date+'. Local draft unchanged.';return}
  if((Object.keys(plan.mark).length||printRows().length)&&!confirm('Open '+list.length+' SQL items for '+date+' and replace this local draft, including local FG checks?')){msg.textContent='Local draft retained.';return}
  slot={};activeV=1
  const next={...plan,rows:[...plan.rows],plates:{},card:{},mark:{},printFlags:{},approved:''}
@@ -718,7 +730,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  const before=plan;plan=next
  if(!save()){plan=before;return}
- fleetSig='';sqlBase=base;switchPlan(true);msg.textContent='Opened SQL · '+date+' · '+list.length+' items';return
+ fleetSig='';sqlBase=base;if(simple){plan.loadingBase=base;save(true)}switchPlan(true);msg.textContent='Opened SQL · '+date+' · '+list.length+' items';return
  }
  if(root.querySelector('#grid input:invalid'))throw Error('Check quantities first.')
  const out=packDay(),entries=unpackDay(out)
@@ -736,7 +748,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const saved=await read()
  if(!current())return
  if(JSON.stringify(unpackDay(saved))!==JSON.stringify(entries))throw Error('SQL verification failed. Check the shared plan before retrying.')
- sqlBase=JSON.stringify(saved)
+ sqlBase=JSON.stringify(saved);if(simple){plan.loadingBase=sqlBase;save(true)}
  msg.textContent='SQL saved and checked · '+date+' · '+entries.length+' items'+(Object.values(out).some(g=>g.trucks.length<new Set(Object.values(g.meta).flatMap(m=>m.parts.map(p=>p[0]))).size)?' · Check missing vehicles.':'')
  }catch(e){if(current())msg.textContent=e.message}
  finally{$('saveSQL').disabled=$('loadSQL').disabled=false}
@@ -920,7 +932,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  return map
  }
  function renderTruck(routes){
- mode.hidden=verify;mode.textContent=classic?'Vehicle planning':'All items'
+ mode.hidden=simple||verify;mode.textContent=classic?'Vehicle planning':'All items'
  host.classList.toggle('byTruck',!classic&&!verify)
  board.hidden=classic||verify
  if(board.hidden)return
@@ -1000,8 +1012,14 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  }
  picker(partyText,party,$('partyList'),true,()=>{slot={v:activeV,customer:party.value,number:reg.value};draw();$('lookup').focus()})
+ if(simple){
+ const scroll=document.createElement('div'),table=$('cargo').closest('table')
+ scroll.className='cargoScroll';table.before(scroll);scroll.append(table)
+ $('nextTrip').textContent='+ Next vehicle'
+
+ }
  $('nextTrip').disabled=!loaded.length
- $('nextTrip').onclick=()=>{activeV=Math.max(...routes.keys())+1;slot={v:activeV};draw();$('reg').focus()}
+ $('nextTrip').onclick=()=>{if(simple&&$('amount').value)return alert('Add or update the item first.');activeV=Math.max(...routes.keys())+1;slot={v:activeV};draw();$('reg').focus()}
  $('unplaced').textContent=remaining.length?remaining.length+' items need assignment. Select their customer or open All items to review.':''
  $('lines').hidden=!customer
  $('tripTitle').textContent='V'+activeV+'  ·  '+loaded.length+' items  ·  Qty '+loaded.reduce((n,x)=>n+part(x),0).toLocaleString('en-IN')
@@ -1044,7 +1062,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  let options=[]
  function preview(){
  const o=options[choice.value],info=$('detail');info.replaceChildren();amount.value=''
- $('put').textContent='Add item'
+ $('put').textContent=simple?'Add new item':'Add item'
  if(!o)return
  const {x,jc}=o,old=part(x),parts=partsOf(x)
  amount.value=old||parts.find(p=>!p[0])?.[1]||''
@@ -1132,6 +1150,65 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  status.textContent='Customer list incomplete. Click Refresh to retry.'
  })
  }
+ }
+
+ const review=document.createElement('section'),showPlan=document.createElement('button')
+ if(simple){
+ root.querySelector('style').textContent+=`
+ h2,#more,#fleet,#find,#grid,#columns,#editPlan,#addPlan,#cargo tr td:first-child,#truck thead th:first-child{display:none!important}
+ #truck{padding:8px;margin:4px 0}#tools{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+ #truck .bar,#truck .pick{margin:4px 0 10px}#truck .bar label{min-width:0}
+ #truck #partyText,#truck #lookup{width:min(390px,72vw);box-sizing:border-box}
+ #truck table{font-size:13px}#truck th,#truck td{padding:6px}
+ #truck .cargoScroll,#review{overflow:auto}
+ #truck td button{padding:5px}#review h3{background:#14334a;color:white;padding:10px;margin:16px 0 0}
+ #review th{position:static;background:#edf6f4;color:#14334a}
+ #review .actions{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+ #source,#sqlMessage{font-size:12px;padding:4px;background:transparent;margin:0}
+ #tot{font-size:14px;padding:6px 0}
+ @media(max-width:650px){:host{padding:4px}#truck .bar{gap:4px}#truck #reg{width:150px}#truck #amount{width:85px}}
+ `
+ mode.hidden=true
+ const extras=document.createElement('details')
+ extras.innerHTML='<summary>Options</summary>'
+ tools.after(extras)
+ extras.append($('load'),$('loadSQL'),columns)
+ columns.style.setProperty('display','flex','important')
+ $('loadSQL').textContent='Open saved plan'
+ showPlan.textContent='Show Plan'
+ tools.append(showPlan)
+ review.id='review';review.hidden=true;board.after(review)
+ review.innerHTML='<div id="overview"></div><div class="actions"></div>'
+ review.lastElementChild.append($('saveSQL'),$('print'),$('pdf'))
+ $('saveSQL').textContent='Save plan'
+ showPlan.onclick=()=>{
+ if(review.hidden&&$('amount')?.value){alert('Add or update the item before viewing the plan.');return}
+ review.hidden=!review.hidden
+ showPlan.textContent=review.hidden?'Show Plan':'Edit plan'
+ board.hidden=!review.hidden
+ if(!review.hidden)overview()
+ }
+ }
+ function overview(){
+ const target=$('overview');target.replaceChildren()
+ const rows=assigned(printRows(),true)
+ if(!rows.length)target.textContent='No items yet. Choose Edit plan to add an item.'
+ let last,tbody
+ for(const {x,v,key,qty} of rows){
+ const group=key||x[0]+' · Pending'
+ if(group!==last){
+ last=group
+ const title=document.createElement('h3')
+ title.textContent=[v?'V'+v:'Unassigned',plan.plates?.[key]||'Number pending',x[0]].join('  ·  ')
+ const table=document.createElement('table')
+ table.innerHTML='<thead><tr><th>Item / Code</th><th>Job card</th><th>Load qty</th></tr></thead>'
+ tbody=table.createTBody();target.append(title,table)
+ }
+ const tr=tbody.insertRow()
+ for(const val of [x[1]+' · '+x[2],jobCards(x),qty])tr.insertCell().textContent=val
+ }
+ $('saveSQL').disabled=!rows.length||rows.some(t=>!t.v)
+ $('print').textContent='Print';$('pdf').textContent='Download PDF'
  }
 
  openDay()
