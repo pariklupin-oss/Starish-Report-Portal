@@ -859,7 +859,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  directoryReady=Promise.resolve().then(()=>sql('dsp_customers',{})).then(list=>{
  if(v!==version||!Array.isArray(list))return
  directory=list.map(x=>String(x.customer||'').trim()).filter(Boolean)
- if($('party'))addNames($('party'))
+ if($('party')){addNames($('party'));$('party').refreshList?.()}
  }).catch(()=>{})
  }
  function addNames(select){
@@ -881,6 +881,10 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  mode.onclick=()=>{classic=!classic;draw()}
  root.querySelector('style').textContent+=`
  #truck{margin:12px 0;border:1px solid #bfd7d3;padding:14px;border-radius:10px;overflow:auto}
+ #truck .matches{max-height:210px;overflow:auto;border:1px solid #bdd5cf;border-radius:6px;background:white;margin-bottom:10px}
+ #truck .matches div{cursor:pointer;padding:9px 12px;border-bottom:1px solid #edf2f1}
+ #truck .matches div:hover,#truck .matches [aria-selected=true]{background:#d9f3ee;color:#104d47}
+ #partyText,#lookup{width:min(440px,75vw)}
  #truck .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 16px}
  #truck select{max-width:min(480px,85vw)}#truck input[type=number]{width:105px}
  #truck .bar label{display:grid;gap:5px;font-size:13px;font-weight:600}
@@ -931,15 +935,15 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  board.innerHTML=`<div class="bar">
  <label>1 · Vehicle<select id="trip"></select></label>
  <label>Vehicle number<input id="reg" maxlength="20" placeholder="KA51AB7778"></label>
- <label>2 · Customer<select id="party"><option value="">Select customer</option></select></label>
+ <label>2 · Customer<input type="search" id="partyText" placeholder="Type customer name" autocomplete="off"></label><select hidden id="party"><option value="">Select customer</option></select>
  <button id="nextTrip">Complete &amp; add vehicle</button></div>
- <div id="unplaced" class="warn"></div>
+ <div hidden class="matches" role="listbox" id="partyList"></div><div id="unplaced" class="warn"></div>
  <div id="lines"><h3 id="tripTitle"></h3>
  <table><thead><tr><th>Print</th><th>Item / Code</th><th>Job Card</th><th class="fgQty">FG Qty</th><th class="prodQty">Production Qty</th><th class="pendingName">Pending Stage</th><th>Load Qty</th><th></th></tr></thead><tbody id="cargo"></tbody></table>
- <form id="pickForm" class="bar pick"><label>3 · Find item<input type="search" id="lookup" placeholder="Item, job card or code"></label>
- <label>Item / Job card<select required id="choice"></select></label>
+ <form id="pickForm" class="bar pick"><label>3 · Item name / Job card / Code<input autocomplete="off" type="search" id="lookup" placeholder="Item, job card or code"></label>
+ <select hidden id="choice"></select>
  <label>Load Qty<input id="amount" type="number" min="1" step="1" required></label>
- <button id="put">Add item</button></form><div id="moreMatches"></div><div id="catalogStatus" role="status"></div><div id="detail"></div></div>`
+ <button id="put">Add item</button></form><div hidden class="matches" role="listbox" id="itemList"></div><div id="moreMatches"></div><div id="catalogStatus" role="status"></div><div id="detail"></div></div>`
  const trip=$('trip'),reg=$('reg'),party=$('party'),search=$('lookup'),choice=$('choice'),amount=$('amount')
  for(const v of [...new Set([...routes.keys(),activeV])].sort((a,b)=>a-b)){
  const c=routes.get(v)
@@ -955,7 +959,47 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  addNames(party);if(customer&&!Array.from(party.options).some(o=>o.value===customer))party.add(new Option(customer,customer))
  party.value=customer;party.disabled=!!loaded.length
- party.onchange=()=>{slot={v:activeV,customer:party.value,number:reg.value};draw();$('lookup').focus()}
+ const partyText=$('partyText')
+ partyText.value=customer;partyText.disabled=party.disabled
+ function picker(input,select,list,isParty,confirmPick){
+ let pos=-1,shown=[],open=false
+ input.setAttribute('role','combobox');input.setAttribute('aria-controls',list.id);input.setAttribute('aria-expanded','false');input.setAttribute('aria-autocomplete','list')
+ function close(){open=false;list.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant')}
+ function pick(i){
+ const opt=shown[i];if(!opt)return
+ select.value=opt.value;input.value=opt.text;close();confirmPick()
+ }
+ function show(){
+ if(!open)return
+ const norm=v=>v.toLowerCase().replace(/[.\s_-]+/g,'')
+ const q=isParty&&input.value!==customer?norm(input.value):''
+ shown=Array.from(select.options).filter(o=>o.value!==''&&(!q||norm(o.text).includes(q)))
+ pos=-1;list.replaceChildren();list.hidden=false;input.setAttribute('aria-expanded','true');input.removeAttribute('aria-activedescendant')
+ if(!shown.length)list.textContent=isParty?'No matching customer':'No matching items'
+ shown.forEach((o,i)=>{
+ const el=document.createElement('div');el.textContent=o.text;el.id=list.id+i;el.setAttribute('role','option')
+ el.onmousedown=e=>e.preventDefault();el.onclick=()=>pick(i);list.append(el)
+ })
+ }
+ select.refreshList=show
+ input.onfocus=()=>{input.select();open=true;show()}
+ input.onclick=()=>{if(!open){open=true;show()}}
+ input.onblur=()=>{close();if(isParty)input.value=customer}
+ input.addEventListener('input',()=>{open=true;if(isParty)show()})
+ input.onkeydown=e=>{
+ if(e.isComposing)return
+ if(e.key==='Escape'){e.preventDefault();close();if(isParty)input.value=customer;return}
+ if(!['Enter','ArrowUp','ArrowDown'].includes(e.key))return
+ e.preventDefault()
+ if(!open){open=true;show()}
+ if(!shown.length)return
+ if(e.key==='Enter'){pick(pos<0?0:pos);return}
+ if(pos>=0)list.children[pos].setAttribute('aria-selected','false')
+ pos=e.key==='ArrowDown'?Math.min(shown.length-1,pos+1):Math.max(0,pos-1)
+ const row=list.children[pos];row.setAttribute('aria-selected','true');input.setAttribute('aria-activedescendant',row.id);row.scrollIntoView({block:'nearest'})
+ }
+ }
+ picker(partyText,party,$('partyList'),true,()=>{slot={v:activeV,customer:party.value,number:reg.value};draw();$('lookup').focus()})
  $('nextTrip').disabled=!loaded.length
  $('nextTrip').onclick=()=>{activeV=Math.max(...routes.keys())+1;slot={v:activeV};draw();$('reg').focus()}
  $('unplaced').textContent=remaining.length?remaining.length+' items need assignment. Select their customer or open All items to review.':''
@@ -992,7 +1036,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  row.insertCell().textContent=part(x)
  const actions=row.insertCell(),edit=document.createElement('button'),remove=document.createElement('button')
  edit.textContent='Edit';remove.textContent='Remove'
- edit.onclick=()=>{search.value='';fill();choice.value=String(options.findIndex(o=>o.x===x));preview();amount.select()}
+ edit.onclick=()=>{search.value='';fill();choice.value=String(options.findIndex(o=>o.x===x));search.value=options[choice.value]?.label||'';preview();amount.select()}
  remove.onclick=()=>{if(confirm('Remove '+x[1]+' from V'+activeV+'?'))commit(x,0)}
  actions.append(edit,' ',remove)
  }
@@ -1020,7 +1064,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(sqlHits.has(x[5])||[label,aliases.get(x[5]),...(x[6]||[]).flatMap(j=>[j.name,j.wo])].some(t=>norm(t||'').includes(q)))options.push({x,jc,label})
  }}
  choice.replaceChildren(new Option(options.length?'Select item':'No matching items',''),...options.map((o,i)=>new Option(o.label,i)))
- if(options.length===1&&q)choice.selectedIndex=1
+ choice.refreshList?.()
  preview()
  }
  const extra=$('moreMatches')
@@ -1053,8 +1097,9 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const token=seq
  timerSearch=setTimeout(()=>searchCatalog(q,token),400)
  }
- };choice.onchange=()=>{preview();amount.focus()}
- $('pickForm').onsubmit=e=>{e.preventDefault();const o=options[choice.value];if(o&&Number.isSafeInteger(+amount.value)&&+amount.value>0)commit(o.x,+amount.value,o.jc==='—'?'':o.jc)}
+ }
+ picker(search,choice,$('itemList'),false,()=>{clearTimeout(timerSearch);seq++;extra.replaceChildren();preview();amount.focus()})
+ $('pickForm').onsubmit=e=>{e.preventDefault();const o=options[choice.value];if(!o){search.focus();return}if(o&&Number.isSafeInteger(+amount.value)&&+amount.value>0)commit(o.x,+amount.value,o.jc==='—'?'':o.jc)}
  fill();syncTruck()
  if(customer&&sql){
  const status=$('catalogStatus')
