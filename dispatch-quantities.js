@@ -623,13 +623,14 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const rev=editNo
  const ready=refresh(),stamp=version
  if(sql&&Object.values(plan.mark).some(d=>d.n>0)){
- if(plan.syncPending||(!plan.loadingBase&&day===today))queuePlan()
+ if(plan.syncPending)queuePlan()
  else if(!plan.loadingBase)syncMessage('Local draft · Save plan to SQL',true)
  else syncMessage('Local copy · Open SQL plan for latest changes')
  }
- if(sql&&!Object.keys(plan.mark).length&&!plan.loadingBase){
+ // Always show the latest shared (SQL) plan, unless this device still has unsaved edits
+ if(sql&&!plan.syncPending){
  board.inert=true;showPlan.disabled=true
- ready.then(()=>{if(version===stamp&&rev===editNo&&!Object.keys(plan.mark).length)return shared(false)})
+ ready.then(()=>{if(version===stamp&&rev===editNo&&!plan.syncPending)return shared(false,true)})
  .finally(()=>{if(version===stamp){board.inert=false;showPlan.disabled=false}})
  }
  }
@@ -776,7 +777,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  return rows.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))
  }
- async function shared(write){
+ async function shared(write,silent=false){
  if(pendingWrites.has(key))return syncMessage('SQL save in progress. Please wait.',true)
  const date=day,rev=editNo,msg=$('sqlMessage')
  const current=()=>day===date&&rev===editNo&&host.isConnected
@@ -788,7 +789,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!current())return
  if(!write){
  if(!list.length){if(simple){msg.textContent='New plan';return}msg.textContent='No shared plan for '+date+'. Local draft unchanged.';return}
- if((Object.keys(plan.mark).length||printRows().length)&&!confirm('Open '+list.length+' SQL items for '+date+' and replace this local draft, including local FG checks?')){msg.textContent='Local draft retained.';return}
+ if(!silent&&(Object.keys(plan.mark).length||printRows().length)&&!confirm('Open '+list.length+' SQL items for '+date+' and replace this local draft, including local FG checks?')){msg.textContent='Local draft retained.';return}
  slot={};activeV=1
  const next={...plan,rows:[...plan.rows],plates:{},card:{},mark:{},printFlags:{},approved:''}
  for(const [customer,code,n,name,jc,parts,nums] of list){
@@ -857,7 +858,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('scope').onchange=filter;$('planDate').onchange=draw
  $('calendar').onchange=()=>{if(!$('calendar').value){$('calendar').value=day;return}
  if($('calendar').value!==day){$('day').value=$('calendar').value;openDay()}}
- $('day').onchange=openDay;$('load').onclick=refresh
+ $('day').onchange=openDay;$('load').onclick=simple?()=>{const r=refresh();if(sql&&!plan.syncPending)Promise.resolve(r).then(()=>shared(false,true))}:refresh
  $('customer').oninput=$('item').oninput=filter
  $('clear').onclick=()=>{clearExtra();$('scope').value=$('planDate').value='';$('customer').value=$('item').value='';filter()}
  $('approve').onclick=()=>{
@@ -1029,7 +1030,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  <label>1 · Vehicle<select id="trip"></select></label>
  <label>Vehicle number<select id="fleetPick"><option value="">Select vehicle</option><option value="other">Other transport / Number pending</option></select></label>
  <label id="externalPlate" hidden>Other vehicle number<input id="reg" maxlength="20" placeholder="Enter now or later" autocomplete="off"></label>
- <label>2 · Customer<input type="search" id="partyText" placeholder="Type customer name" autocomplete="off"></label><select hidden id="party"><option value="">Select customer</option></select>
+ <label>2 · Customer<input type="search" id="partyText" placeholder="Select customer name" autocomplete="off"></label><select hidden id="party"><option value="">Select customer</option></select>
  <button id="nextTrip">Complete &amp; add vehicle</button></div>
  <div hidden class="matches" role="listbox" id="partyList"></div><div id="unplaced" class="warn"></div>
  <div id="lines"><h3 id="tripTitle"></h3>
@@ -1080,6 +1081,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!open)return
  const norm=v=>v.toLowerCase().replace(/[.\s_-]+/g,'')
  const q=isParty&&input.value!==customer?norm(input.value):''
+ // Customer list opens only after the user types a name
+ if(isParty&&!q){list.hidden=true;list.replaceChildren();input.setAttribute('aria-expanded','false');shown=[];return}
  const words=isParty&&q?input.value.toLowerCase().split(/\s+/).map(norm).filter(Boolean):[]
  shown=Array.from(select.options).filter(o=>o.value!==''&&(!q||(isParty?words.every(w=>norm(o.text).includes(w)):norm(o.text).includes(q))))
  if(isParty&&words.length)shown.sort((a,b)=>Number(norm(b.text).startsWith(words[0]))-Number(norm(a.text).startsWith(words[0]))||a.text.localeCompare(b.text))
