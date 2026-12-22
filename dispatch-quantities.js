@@ -1296,6 +1296,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  #source,#sqlMessage{font-size:12px;padding:4px;background:transparent;margin:0}
  #tot{font-size:14px;padding:6px 0}
  @media(max-width:650px){:host{padding:4px}#truck .bar{gap:4px}#truck #reg{width:150px}#truck #amount{width:85px}}
+ /* Planning only: no FG stock / production / pending stage columns */
+ #truck .fgQty,#truck .prodQty,#truck .pendingName{display:none!important}
  /* Mobile layout: big touch targets, 2-column form, item cards instead of a wide table */
  @media(max-width:760px){
   :host{padding:6px;font-size:15px}
