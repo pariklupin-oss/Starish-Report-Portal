@@ -1122,12 +1122,12 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!customer)$('lookup').placeholder='Item, job card or code — customer fills itself'
  $('tripTitle').textContent='V'+activeV+'  ·  '+loaded.length+' items  ·  Qty '+loaded.reduce((n,x)=>n+part(x),0).toLocaleString('en-IN')
  if(customer){
-  const base=loaded.length?loaded:items,agg={}
-  for(const x of base){const u=usedIndex.get(String(x[2]||'').toUpperCase());if(u)for(const [v,n] of Object.entries(u))agg[v]=(agg[v]||0)+Number(n||0)}
-  const top=Object.entries(agg).sort((a,b)=>b[1]-a[1])
+  const sum=list=>{const agg={};for(const x of list){const u=usedIndex.get(String(x[2]||'').toUpperCase());if(u)for(const [v,n] of Object.entries(u))agg[v]=(agg[v]||0)+Number(n||0)}return Object.entries(agg).sort((a,b)=>b[1]-a[1])}
+  let top=loaded.length?sum(loaded):[],scope='these items'
+  if(!top.length){top=sum(items);scope='this customer'}
   const box=document.createElement('div');box.id='vSuggest'
   box.style.cssText='background:#e8f6f2;border:1px solid #b7dcd3;border-radius:10px;padding:8px 10px;margin:6px 0;font-size:14px'
-  box.textContent=top.length?('Suggested vehicle: '+top[0][0]+'  ·  used '+top[0][1]+'× for '+(loaded.length?'these items':'this customer')+(top[1]?'   (also '+top.slice(1,3).map(([v,n])=>v+' '+n+'×').join(', ')+')':'')):'Suggested vehicle: no past dispatch record for these items yet'
+  box.textContent=top.length?('Suggested vehicle: '+top[0][0]+'  ·  used '+top[0][1]+'× for '+scope+(top[1]?'   (also '+top.slice(1,3).map(([v,n])=>v+' '+n+'×').join(', ')+')':'')):'Suggested vehicle: no past dispatch record for this customer yet'
   $('tripTitle').after(box)
  }
  function commit(x,n,jc){
