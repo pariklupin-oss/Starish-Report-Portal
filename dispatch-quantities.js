@@ -924,7 +924,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
   previous(panel,owner,fetchRows,close.onclick,fetchDay,fetchProduction)
   panel.shadowRoot?.querySelector('#file')?.closest('label')?.remove()
  }
- const customerKey=v=>String(v||'').trim().toUpperCase().replace(/\s+/g,' ')
+ // Same rule as SQL dsp_cust_key: ignore (KA)/(Hosur) brackets, Pvt/Private/Ltd/Limited/India, spaces and dots.
+ const customerKey=v=>String(v||'').toLowerCase().replace(/\([^)]*\)/g,'').replace(/\b(private|pvt|limited|ltd|india)\b/g,'').replace(/[^a-z0-9]/g,'').toUpperCase()
  const catalog=new Map()
  let directory=[],directoryReady=Promise.resolve()
  function readDirectory(){
@@ -938,7 +939,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  function addNames(select){
  const names=new Map(Array.from(select.options,o=>[customerKey(o.value),o.value]))
- for(const c of [...new Set(plan.rows.map(x=>x[0]))].sort().concat(directory))if(!names.has(customerKey(c))){
+ for(const c of directory.concat([...new Set(plan.rows.map(x=>x[0]))].sort()))if(!names.has(customerKey(c))){
  names.set(customerKey(c),c);select.add(new Option(c,c))
  }
  }
