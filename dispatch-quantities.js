@@ -1338,6 +1338,49 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('loadSQL').textContent='Open saved plan'
  showPlan.textContent='Show Plan'
  tools.append(showPlan)
+ // Plan vs Actual: planned items vs ERP invoices (same or next day)
+ {const pvaBtn=document.createElement('button');pvaBtn.textContent='Plan vs Actual';tools.append(pvaBtn)
+  const pva=document.createElement('section');pva.id='pva';pva.hidden=true;board.before(pva)
+  root.querySelector('style').textContent+=`
+  #pva{border:1px solid #bfd7d3;border-radius:12px;padding:10px;margin:8px 0;background:#fbfefd}
+  #pva .pbar{display:flex;flex-wrap:wrap;gap:8px;align-items:end}#pva .pbar label{display:grid;gap:4px;font-size:13px;font-weight:600}
+  #pva .chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}#pva .chip{border-radius:99px;padding:5px 11px;font-size:13px;font-weight:600;cursor:pointer;border:1px solid transparent}
+  #pva .chip.on{border-color:#14334a}
+  #pva .card{border:1px solid #d6e4e0;border-radius:10px;padding:9px 11px;margin:8px 0;background:white;line-height:1.45}
+  #pva .card b{font-weight:600}#pva .mut{color:#5a6b74;font-size:13px}
+  #pva .st{display:inline-block;border-radius:6px;padding:1px 8px;font-size:12px;font-weight:700;margin-right:6px}
+  .s-Match{background:#d9f2e6;color:#145c38}.s-Short{background:#fde3dc;color:#8e2414}.s-Excess{background:#fff0cc;color:#7a4c00}
+  .s-Notdispatched{background:#ececec;color:#444}.s-Unplanned{background:#e3ecfb;color:#1f4fa8}
+  @media(max-width:760px){#pva .pbar label{flex:1 1 40%}#pva .pbar button{flex:1 1 100%}}
+  `
+  const iso=d=>d.toISOString().slice(0,10)
+  pva.innerHTML='<div class="pbar"><label>From<input type="date" id="pvaFrom"></label><label>To<input type="date" id="pvaTo"></label><button id="pvaGo">Show report</button></div><div class="chips" id="pvaChips"></div><div id="pvaList" class="mut">Choose dates and tap Show report.</div>'
+  let rows=[],filt=''
+  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+  const fmt=n=>Number(n||0).toLocaleString('en-IN')
+  const dmy=d=>String(d||'').split('-').reverse().join('-')
+  function drawPva(){
+   const order=['Short','Excess','Not dispatched','Match','Unplanned'],cnt={}
+   rows.forEach(r=>cnt[r.status]=(cnt[r.status]||0)+1)
+   pva.querySelector('#pvaChips').innerHTML='<span class="chip '+(filt?'':'on')+'" data-f="" style="background:#eef3f2">All '+rows.length+'</span>'+order.filter(k=>cnt[k]).map(k=>'<span class="chip st s-'+k.replace(/\s/g,'')+(filt===k?' on':'')+'" data-f="'+k+'">'+k+' '+cnt[k]+'</span>').join('')
+   const list=rows.filter(r=>!filt||r.status===filt)
+   pva.querySelector('#pvaList').innerHTML=list.length?list.map(r=>{
+    const inv=(r.invoices||[]).filter(Boolean)
+    return '<div class="card"><div><span class="st s-'+r.status.replace(/\s/g,'')+'">'+esc(r.status)+'</span><b>'+esc(r.customer)+'</b> <span class="mut">· '+dmy(r.date)+'</span></div>'+
+     '<div>'+esc(r.name||'')+' <span class="mut">· '+esc(r.code)+(r.jc&&r.jc!=='—'?' · JC '+esc(r.jc):'')+'</span></div>'+
+     '<div>'+(r.status==='Unplanned'?'Not in plan · Invoiced <b>'+fmt(r.inv_qty)+'</b>':'Plan <b>'+fmt(r.plan)+'</b> → Invoiced <b>'+fmt(r.inv_qty)+'</b>'+(r.diff?' <span class="st s-'+(r.diff<0?'Short':'Excess')+'">'+(r.diff>0?'+':'')+fmt(r.diff)+'</span>':''))+'</div>'+
+     (inv.length?'<div class="mut">Invoice: '+inv.map(esc).join(', ')+'</div>':'')+
+     ((r.inv_veh||r.veh)?'<div class="mut">Vehicle: '+esc(r.inv_veh||r.veh)+'</div>':'')+'</div>'}).join(''):'<p class="mut">No rows.</p>'
+  }
+  pva.querySelector('#pvaChips').onclick=e=>{const c=e.target.closest('[data-f]');if(!c)return;filt=c.dataset.f;drawPva()}
+  pva.querySelector('#pvaGo').onclick=async()=>{
+   const f=pva.querySelector('#pvaFrom').value,t=pva.querySelector('#pvaTo').value;if(!f||!t)return
+   const L=pva.querySelector('#pvaList');L.textContent='Loading…'
+   try{const r=await sql('dsp_plan_vs_actual',{p_from:f<=t?f:t,p_to:f<=t?t:f});rows=[...(r?.rows||[]),...(r?.unplanned||[])];filt='';drawPva()}catch(e){L.textContent='Could not load report: '+e.message}
+  }
+  pvaBtn.onclick=()=>{pva.hidden=!pva.hidden;pvaBtn.textContent=pva.hidden?'Plan vs Actual':'Close report'
+   if(!pva.hidden){const d=$('day').value||iso(new Date());pva.querySelector('#pvaFrom').value=pva.querySelector('#pvaFrom').value||d;pva.querySelector('#pvaTo').value=pva.querySelector('#pvaTo').value||d;pva.querySelector('#pvaGo').onclick()}}
+ }
  review.id='review';review.hidden=true;board.after(review)
  review.innerHTML='<div id="overview"></div><div class="actions"></div>'
  review.lastElementChild.append($('saveSQL'),$('print'),$('pdf'),$('resetPlan'),$('undoPlan'))
