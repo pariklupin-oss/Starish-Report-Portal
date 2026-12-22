@@ -393,18 +393,9 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const list=[...(x[6]||[])].filter(p=>p.jc&&p.jc!=='0'&&p.jc!=='-'&&(!p.date||p.date<=day)).sort((a,b)=>Number(b.date===preferred)-Number(a.date===preferred)||String(b.date||'').localeCompare(String(a.date||'')))
  return [...new Set(list.map(p=>String(p.jc).trim()))]
  }
- function jobCards(x){const a=cards(x),picked=plan.card?.[x[5]]
- return picked||(a.length>1?a[0]+($('planDate').value?'':' (latest)'):a[0]||'—')}
- function cardCell(x){
- const a=cards(x)
- if(verify||a.length<2&&(!plan.card?.[x[5]]||!a.length||a.includes(plan.card[x[5]])))return jobCards(x)
- const sel=document.createElement('select')
- sel.add(new Option(a[0]+($('planDate').value?'':' (latest)'),''))
- for(const jc of a)sel.add(new Option(jc+' · '+(x[6].find(p=>String(p.jc).trim()===jc)?.date||''),jc))
- const picked=plan.card?.[x[5]];if(picked&&!a.includes(picked))sel.add(new Option(picked+' · saved',picked));sel.value=picked||''
- sel.onchange=()=>{plan.card??={};plan.card[x[5]]=sel.value;plan.approved='';save();queuePlan();totals()}
- return sel
- }
+ function jobCards(x){const a=cards(x);return plan.card?.[x[5]]||a[0]||'—'}
+ // Latest job card only (plan-date card first). Old job cards are not offered.
+ function cardCell(x){return jobCards(x)}
  function draw(){
  const routes=routesForDay()
  datesMenu();$('allocationHeader').hidden=$('actionHeader').hidden=verify
