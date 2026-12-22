@@ -963,7 +963,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  ['KA51B2362','14 ft'],['KA51AH6449','Shivyaa'],['KA51AH6450','Shivyaa']
  ]
  const plateId=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'')
- let activeV=1,classic=false,slot={}
+ let activeV=1,classic=false,slot={},pendingPick=null
  const board=document.createElement('section'),mode=document.createElement('button')
  board.id='truck';$('tot').after(board);tools.append(mode)
  mode.onclick=()=>{classic=!classic;draw()}
@@ -1016,7 +1016,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!routes.has(activeV)&&slot.v!==activeV)activeV=Math.min(...routes.keys(),routes.size?Infinity:1)
  const customer=routes.get(activeV)||(slot.v===activeV?slot.customer:'')||''
  const key=groupKey(customer,activeV)
- const items=plan.rows.filter(x=>customerKey(x[0])===customerKey(customer))
+ // No customer yet: search every customer's items; picking one fills the customer box.
+ const items=customer?plan.rows.filter(x=>customerKey(x[0])===customerKey(customer)):plan.rows.slice()
  const part=x=>partsOf(x).find(p=>p[0]===activeV)?.[1]||0
  const loaded=items.filter(x=>x[0]===customer&&part(x))
  const remaining=plan.rows.filter(x=>plan.mark[x[5]]?.n&&!validSplit(partsOf(x),plan.mark[x[5]].n))
@@ -1111,7 +1112,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('nextTrip').disabled=!loaded.length
  $('nextTrip').onclick=()=>{if(simple&&$('amount').value)return alert('Add or update the item first.');activeV=Math.max(...routes.keys())+1;slot={v:activeV};draw();$('reg').focus()}
  $('unplaced').textContent=remaining.length?remaining.length+' items need assignment. Select their customer or open All items to review.':''
- $('lines').hidden=!customer
+ $('lines').hidden=false;$('tripTitle').hidden=!customer;$('cargo').closest('table').hidden=!customer
+ if(!customer)$('lookup').placeholder='Item, job card or code — customer fills itself'
  $('tripTitle').textContent='V'+activeV+'  ·  '+loaded.length+' items  ·  Qty '+loaded.reduce((n,x)=>n+part(x),0).toLocaleString('en-IN')
  function commit(x,n,jc){
  const id=x[5],d=plan.mark[id]||{}
@@ -1165,10 +1167,12 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const norm=s=>String(s).toLowerCase().replace(/[×*]/g,'x').replace(/[\s_.,/()-]+/g,'')
  const q=norm(search.value)
  options=[]
- for(const x of items){
+ const cap=customer?Infinity:150
+ if(!customer&&q.length<2){choice.replaceChildren(new Option('Type 2+ letters of item, job card or code','')); choice.refreshList?.();preview();return}
+ for(const x of items){if(options.length>=cap)break
  const js=cards(x)
  for(const jc of partsOf(x).length?[String(jobCards(x)).split(' ')[0]]:js.length?js:['—']){
- const label=x[1]+' · '+x[2]+' · JC '+jc
+ const label=x[1]+' · '+x[2]+' · JC '+jc+(customer?'':' · '+x[0])
  if(sqlHits.has(x[5])||[label,aliases.get(x[5]),...(x[6]||[]).flatMap(j=>[j.name,j.wo])].some(t=>norm(t||'').includes(q)))options.push({x,jc,label})
  }}
  choice.replaceChildren(new Option(options.length?'Select item':'No matching items',''),...options.map((o,i)=>new Option(o.label,i)))
@@ -1182,7 +1186,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const list=await sql('dsp_items',{p_customer:null,p_q:query})
  if(token!==seq||$('choice')!==choice)return
  if(!Array.isArray(list))throw Error()
- const found=customerRows(list,customer)
+ const found=customer?customerRows(list,customer):suggestions({old:list})
  const prior=options[choice.value],value=amount.value
  for(const x of found){
  sqlHits.add(x[5])
@@ -1206,9 +1210,17 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  timerSearch=setTimeout(()=>searchCatalog(q,token),400)
  }
  }
- picker(search,choice,$('itemList'),false,()=>{clearTimeout(timerSearch);seq++;extra.replaceChildren();preview();amount.focus()})
+ picker(search,choice,$('itemList'),false,()=>{clearTimeout(timerSearch);seq++;extra.replaceChildren()
+  const o=options[choice.value]
+  if(!customer&&o&&o.x[0]&&o.x[0]!=='Check customer'){
+   if(!plan.rows.some(r=>r[5]===o.x[5]))plan.rows.push(o.x)
+   pendingPick={id:o.x[5],jc:o.jc}
+   slot={v:activeV,customer:o.x[0],number:reg.value,external:fleetPick.value==='other'};draw();return
+  }
+  preview();amount.focus()})
  $('pickForm').onsubmit=e=>{e.preventDefault();const o=options[choice.value];if(!o){search.focus();return}if(o&&Number.isSafeInteger(+amount.value)&&+amount.value>0)commit(o.x,+amount.value,o.jc==='—'?'':o.jc)}
  fill();syncTruck()
+ if(pendingPick&&customer){const pp=pendingPick;pendingPick=null;const i=options.findIndex(o=>o.x[5]===pp.id&&(o.jc===pp.jc||!pp.jc));const k=i>=0?i:options.findIndex(o=>o.x[5]===pp.id);if(k>=0){choice.value=String(k);search.value=options[k].label;preview();amount.focus()}}
  if(customer&&sql){
  const status=$('catalogStatus')
  status.textContent='Loading customer products…'
