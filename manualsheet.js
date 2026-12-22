@@ -45,12 +45,12 @@ function draw(){const el=S.root;if(!el)return;const G=groups(),L=shown(),B=byGro
   el.querySelector('#mjsBlank').onchange=e=>{S.blank=Math.max(0,Math.min(20,Math.round(num(e.target.value))));};
   el.querySelector('#mjsPrint').onclick=print;el.querySelector('#mjsCsv').onclick=csv;el.querySelector('#mjsRe').onclick=load;}
 
-function sheet(B){const cols=11;let n=0;
-  const body=Object.entries(B).map(([p,rows])=>`<tr class="grp"><td colspan="${cols}">${esc(tc(p))} — ${rows.length} jobs</td></tr>`+rows.map(r=>`<tr><td>${++n}</td><td>${esc(r.jc)}</td><td>${esc(r.customer)}</td><td>${esc(r.item)}<br><span class="c">${esc(r.code)}</span></td><td>${dmy(r.plan_date)}</td><td class="n">${fmt(r.plan)}<br><b>${fmt(r.corr)}</b></td><td>${esc(tc(r.prev_process||'—'))}${r.prev_process?'<br><b>'+fmt(r.prev_qty)+'</b>':''}${r.ready?'':' <i>(waiting)</i>'}</td><td class="n">${fmt(r.done)}</td><td class="n"><b>${fmt(r.balance)}</b></td><td class="box"></td><td></td></tr>`).join('')).join('');
-  const blank=Array.from({length:S.blank},()=>`<tr class="bl">${'<td></td>'.repeat(9)}<td class="box"></td><td></td></tr>`).join('');
+function sheet(B){const cols=12;let n=0;
+  const body=Object.entries(B).map(([p,rows])=>`<tr class="grp"><td colspan="${cols}">${esc(tc(p))} — ${rows.length} jobs</td></tr>`+rows.map(r=>`<tr><td>${++n}</td><td>${esc(r.jc)}</td><td>${esc(r.customer)}</td><td>${esc(r.item)}<br><span class="c">${esc(r.code)}</span></td><td>${dmy(r.plan_date)}</td><td class="n">${fmt(r.plan)}<br><b>${fmt(r.corr)}</b></td><td>${esc(tc(r.prev_process||'—'))}${r.prev_process?'<br><b>'+fmt(r.prev_qty)+'</b>':''}${r.ready?'':' <i>(waiting)</i>'}</td><td class="n">${fmt(r.done)}</td><td class="n"><b>${fmt(r.balance)}</b></td><td></td><td class="box"></td><td></td></tr>`).join('')).join('');
+  const blank=Array.from({length:S.blank},()=>`<tr class="bl">${'<td></td>'.repeat(10)}<td class="box"></td><td></td></tr>`).join('');
   return `<section><div class="hd"><div><b>STARISH AUTOPAC PVT LTD</b><h1>Manual Job Sheet</h1></div>
   <table class="info"><tr><td>Date: <b>${today()}</b></td><td>Shift: ________</td></tr><tr><td>Operator: ____________________</td><td>Machine: ____________</td></tr></table></div>
-  <table class="t"><thead><tr><th style="width:3%">#</th><th style="width:5%">Job card</th><th style="width:17%">Customer</th><th>Item</th><th style="width:7%">Plan date</th><th style="width:7%">Plan qty /<br>Corrugation qty</th><th style="width:13%">Previous process (qty)</th><th style="width:6%">Done</th><th style="width:6%">Balance</th><th style="width:9%">Today's qty<br>(today only)</th><th style="width:8%">Remarks</th></tr></thead>
+  <table class="t"><thead><tr><th style="width:3%">#</th><th style="width:5%">Job card</th><th style="width:14%">Customer</th><th>Item</th><th style="width:7%">Plan date</th><th style="width:7%">Plan qty /<br>Corrugation qty</th><th style="width:13%">Previous process (qty)</th><th style="width:6%">Done</th><th style="width:6%">Balance</th><th style="width:7%">Time</th><th style="width:9%">Today's qty<br>(today only)</th><th style="width:8%">Remarks</th></tr></thead>
   <tbody>${body}${blank}</tbody></table>
   <div class="ft"><span>Operator sign: ______________</span><span>Supervisor sign: ______________</span><span>Entered in app by: ______________</span></div></section>`;}
 
