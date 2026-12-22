@@ -117,6 +117,9 @@ export function match(x,c,i){
 }
 export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJobs,sql,manager=true){
  const simple=host.hasAttribute('data-loading-plan')
+ // Vehicle history per item code (from dsp_items.used) for vehicle suggestion
+ const usedIndex=new Map()
+ function noteItems(list){for(const it of Array.isArray(list)?list:[]){const k=String(it?.code||'').trim().toUpperCase();if(k&&it.used&&typeof it.used==='object')usedIndex.set(k,it.used)}}
  const root=host.attachShadow({mode:'open'}),$=id=>root.getElementById(id)
  const today=new Date(Date.now()+19800000).toISOString().slice(0,10)
  root.innerHTML=`<style>
@@ -527,6 +530,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  try{
  const [prod,fg]=await Promise.allSettled([fetchProduction(),sql('dsp_items',{p_customer:null,p_q:null})])
  if(id!==version||!host.isConnected)return;stockIndex=new Map();fleetSig=''
+ noteItems(fg.value)
  let data={jobs:[],old:(Array.isArray(fg.value)?fg.value:[]).map(x=>({...x,model:x.name}))}
  for(const it of data.old){const k=String(it.code||'').trim().toUpperCase();if(!k)continue;stockIndex.set(k,stockIndex.has(k)?null:it)}
  let note='Production unavailable. '
@@ -1076,7 +1080,9 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!open)return
  const norm=v=>v.toLowerCase().replace(/[.\s_-]+/g,'')
  const q=isParty&&input.value!==customer?norm(input.value):''
- shown=Array.from(select.options).filter(o=>o.value!==''&&(!q||norm(o.text).includes(q)))
+ const words=isParty&&q?input.value.toLowerCase().split(/\s+/).map(norm).filter(Boolean):[]
+ shown=Array.from(select.options).filter(o=>o.value!==''&&(!q||(isParty?words.every(w=>norm(o.text).includes(w)):norm(o.text).includes(q))))
+ if(isParty&&words.length)shown.sort((a,b)=>Number(norm(b.text).startsWith(words[0]))-Number(norm(a.text).startsWith(words[0]))||a.text.localeCompare(b.text))
  pos=-1;list.replaceChildren();list.hidden=false;input.setAttribute('aria-expanded','true');input.removeAttribute('aria-activedescendant')
  if(!shown.length)list.textContent=isParty?'No matching customer':'No matching items'
  shown.forEach((o,i)=>{
@@ -1115,6 +1121,15 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('lines').hidden=false;$('tripTitle').hidden=!customer;$('cargo').closest('table').hidden=!customer
  if(!customer)$('lookup').placeholder='Item, job card or code — customer fills itself'
  $('tripTitle').textContent='V'+activeV+'  ·  '+loaded.length+' items  ·  Qty '+loaded.reduce((n,x)=>n+part(x),0).toLocaleString('en-IN')
+ if(customer){
+  const base=loaded.length?loaded:items,agg={}
+  for(const x of base){const u=usedIndex.get(String(x[2]||'').toUpperCase());if(u)for(const [v,n] of Object.entries(u))agg[v]=(agg[v]||0)+Number(n||0)}
+  const top=Object.entries(agg).sort((a,b)=>b[1]-a[1])
+  const box=document.createElement('div');box.id='vSuggest'
+  box.style.cssText='background:#e8f6f2;border:1px solid #b7dcd3;border-radius:10px;padding:8px 10px;margin:6px 0;font-size:14px'
+  box.textContent=top.length?('Suggested vehicle: '+top[0][0]+'  ·  used '+top[0][1]+'× for '+(loaded.length?'these items':'this customer')+(top[1]?'   (also '+top.slice(1,3).map(([v,n])=>v+' '+n+'×').join(', ')+')':'')):'Suggested vehicle: no past dispatch record for these items yet'
+  $('tripTitle').after(box)
+ }
  function commit(x,n,jc){
  const id=x[5],d=plan.mark[id]||{}
  if(d.n&&!validSplit(partsOf(x),d.n)&&d.n!==n&&!confirm('Replace unassigned qty '+d.n+' with '+n+'?'))return
@@ -1196,6 +1211,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const list=await sql('dsp_items',{p_customer:null,p_q:query})
  if(token!==seq||$('choice')!==choice)return
  if(!Array.isArray(list))throw Error()
+ noteItems(list)
  const found=customer?customerRows(list,customer):suggestions({old:list})
  const prior=options[choice.value],value=amount.value
  for(const x of found){
@@ -1241,6 +1257,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  return results.flat()
  }).then(list=>{
  if(!Array.isArray(list)||list.some(x=>!x))throw Error()
+ noteItems(list)
  return customerRows(list,customer)
  }))
  const request=catalog.get(customer)
@@ -1311,6 +1328,10 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  tools.after(extras)
  extras.append($('loadSQL'),columns)
  $('load').textContent='Refresh';tools.append($('load'))
+ {const prev=document.createElement('select');prev.id='prevPlans';prev.title='Open an earlier saved plan';prev.add(new Option('Previous plans',''));tools.append(prev)
+  const fillPrev=()=>sql&&sql('dsp_dayplan_dates',{p_days:60}).then(list=>{prev.replaceChildren(new Option('Previous plans',''),...(Array.isArray(list)?list:[]).map(r=>new Option(String(r.date).split('-').reverse().join('-')+'  ·  '+r.customers+' customer'+(r.customers==1?'':'s'),r.date)))}).catch(()=>{})
+  prev.onfocus=fillPrev;fillPrev()
+  prev.onchange=()=>{const v=prev.value;if(!v)return;$('day').value=v;$('day').onchange&&$('day').onchange();prev.value=''}}
  columns.style.setProperty('display','flex','important')
  $('loadSQL').textContent='Open saved plan'
  showPlan.textContent='Show Plan'
