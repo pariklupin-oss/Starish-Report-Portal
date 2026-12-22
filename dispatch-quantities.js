@@ -1165,17 +1165,26 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  syncTruck()
  }
  function fill(){
- const norm=s=>String(s).toLowerCase().replace(/[×*]/g,'x').replace(/[\s_.,/()-]+/g,'')
- const q=norm(search.value)
+ // Easy search: words in any order, '×'/'*' = 'x', job card / code exact hits first
+ const norm=s=>String(s||'').toLowerCase().replace(/[×*]/g,'x').replace(/[\s_.,/()-]+/g,'')
+ const raw=search.value.trim().toLowerCase(),q=norm(raw)
+ const words=raw.split(/\s+/).map(norm).filter(Boolean)
  options=[]
- const cap=customer?Infinity:150
- if(!customer&&q.length<2){choice.replaceChildren(new Option('Type 2+ letters of item, job card or code','')); choice.refreshList?.();preview();return}
- for(const x of items){if(options.length>=cap)break
+ const cap=customer?400:150
+ if(!customer&&q.length<2){choice.replaceChildren(new Option('Type 2+ letters of item, job card or code',''));choice.refreshList?.();preview();return}
+ const hits=[]
+ for(const x of items){
  const js=cards(x)
  for(const jc of partsOf(x).length?[String(jobCards(x)).split(' ')[0]]:js.length?js:['—']){
- const label=x[1]+' · '+x[2]+' · JC '+jc+(customer?'':' · '+x[0])
- if(sqlHits.has(x[5])||[label,aliases.get(x[5]),...(x[6]||[]).flatMap(j=>[j.name,j.wo])].some(t=>norm(t||'').includes(q)))options.push({x,jc,label})
+ const label=(jc&&jc!=='—'?'JC '+jc+' · ':'')+x[1]+' · '+x[2]+(customer?'':' · '+x[0])
+ const hay=norm([label,aliases.get(x[5]),x[0],...(x[6]||[]).flatMap(j=>[j.name,j.wo])].join(' '))
+ if(!sqlHits.has(x[5])&&words.length&&!words.every(w=>hay.includes(w)))continue
+ const code=norm(x[2]),name=norm(x[1])
+ const score=!q?5:(jc===raw||String(jc).toLowerCase()===raw)?0:code===q?1:code.startsWith(q)?2:name.startsWith(words[0]||'')?3:4
+ hits.push({x,jc,label,score})
  }}
+ hits.sort((a,b)=>a.score-b.score||String(a.x[1]).localeCompare(String(b.x[1])))
+ options=hits.slice(0,cap).map(({x,jc,label})=>({x,jc,label}))
  choice.replaceChildren(new Option(options.length?'Select item':'No matching items',''),...options.map((o,i)=>new Option(o.label,i)))
  choice.refreshList?.()
  preview()
@@ -1205,8 +1214,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  search.oninput=()=>{
  sqlHits.clear();fill();clearTimeout(timerSearch);seq++;extra.replaceChildren()
  const q=search.value.trim()
- if(sql&&q.length>=3){
- extra.textContent='Checking SQL items…'
+ if(sql&&(q.length>=3||/^\d{2,}$/.test(q))){
+ extra.textContent='Searching all items…'
  const token=seq
  timerSearch=setTimeout(()=>searchCatalog(q,token),400)
  }
