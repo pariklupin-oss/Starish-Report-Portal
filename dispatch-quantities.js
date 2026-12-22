@@ -1150,6 +1150,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  remove.onclick=()=>{if(confirm('Remove '+x[1]+' from V'+activeV+'?'))commit(x,0)}
  actions.append(edit,' ',remove)
  }
+ {const heads=[...$('cargo').closest('table').tHead.rows[0].cells].map(c=>c.textContent);for(const tr of $('cargo').rows)[...tr.cells].forEach((c,i)=>c.dataset.l=heads[i]||'')}
  const aliases=new Map(),sqlHits=new Set()
  let options=[]
  function preview(){
@@ -1269,12 +1270,38 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  #source,#sqlMessage{font-size:12px;padding:4px;background:transparent;margin:0}
  #tot{font-size:14px;padding:6px 0}
  @media(max-width:650px){:host{padding:4px}#truck .bar{gap:4px}#truck #reg{width:150px}#truck #amount{width:85px}}
+ /* Mobile layout: big touch targets, 2-column form, item cards instead of a wide table */
+ @media(max-width:760px){
+  :host{padding:6px;font-size:15px}
+  button,input,select{font-size:16px;min-height:44px;box-sizing:border-box}
+  #tools{gap:8px}#tools button{flex:1 1 auto}
+  #truck{padding:10px;margin:6px 0;border-radius:12px}
+  #truck .bar{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end;margin:4px 0 10px}
+  #truck .bar label{display:grid;gap:4px;margin:0;min-width:0}
+  #truck .bar label:has(#partyText),#truck .bar #externalPlate,#truck .bar #nextTrip,#truck .pick label:has(#lookup){grid-column:1/-1}
+  #truck .bar select,#truck .bar input,#truck #partyText,#truck #lookup,#truck #reg,#truck #amount{width:100%;max-width:none;margin:0}
+  #truck .pick{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px}
+  #truck #put,#truck #nextTrip{width:100%;margin:0}
+  #truck .matches{max-height:260px}#truck .matches div{padding:12px 10px;line-height:1.35}
+  #truck h3{font-size:16px;margin:10px 0 4px}
+  #truck .cargoScroll{overflow:visible}
+  #truck table,#truck tbody,#truck tr,#truck td{display:block;width:auto}
+  #truck thead{display:none}
+  #truck #cargo tr{border:1px solid #cfe0dc;border-radius:10px;padding:8px 10px;margin:8px 0;background:#f7fbfa}
+  #truck #cargo td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:10px;text-align:right}
+  #truck #cargo td::before{content:attr(data-l);color:#5a6b74;font-size:13px;text-align:left}
+  #truck #cargo td:nth-child(2){display:block;font-weight:600;text-align:left;font-size:15px;padding-bottom:6px}
+  #truck #cargo td:nth-child(2)::before,#truck #cargo td:last-child::before{content:none}
+  #truck #cargo td:last-child{gap:8px;padding-top:8px}#truck #cargo td:last-child button{flex:1;margin:0}
+  #detail{font-size:13px;line-height:1.5}
+ }
  `
  mode.hidden=true
  const extras=document.createElement('details')
  extras.innerHTML='<summary>Options</summary>'
  tools.after(extras)
- extras.append($('load'),$('loadSQL'),columns)
+ extras.append($('loadSQL'),columns)
+ $('load').textContent='Refresh';tools.append($('load'))
  columns.style.setProperty('display','flex','important')
  $('loadSQL').textContent='Open saved plan'
  showPlan.textContent='Show Plan'
