@@ -84,7 +84,8 @@ export function suggestions(d){
   const qty=Number(old?x.stock:x.fg_now),wo=String(x.wo||'').trim(),jc=String(x.jc||'').trim(),date=String(x.date||'').slice(0,10)
   if(old&&!customer&&!code)continue
   if(!customer&&!code&&!name&&!wo&&!jc)continue
-  const id=JSON.stringify([customer.toUpperCase().replace(/\s+/g,' '),code&&!/^(NIL|NA|N\/A|-)$/.test(code)?code:[code,name,wo||jc]])
+  const ck=customer.toLowerCase().replace(/\([^)]*\)/g,'').replace(/\b(private|pvt|limited|ltd|india)\b/g,'').replace(/[^a-z0-9]/g,'').toUpperCase()
+  const id=JSON.stringify([ck,code&&!/^(NIL|NA|N\/A|-)$/.test(code)?code:[code,name,wo||jc]])
   let r=map.get(id)
   if(!r){r=[customer||'Check customer',name,code||'No code',0,0,id,[],false];map.set(id,r)}
   if(!r[1])r[1]=name
@@ -95,7 +96,13 @@ export function suggestions(d){
     r[6].push({produced:x.produced,pendingStage:x.pendingStage,progress:x.progress,date,jc,wo,qty:Number(x.plan)||0,name,origin:x.origin||"Plan vs FG"})
    }
    if(x.fg_now!=null&&x.fg_now!==''&&Number.isFinite(qty)){r[3]=Math.max(0,qty);r[7]=true}
-  }else if(!r[7]&&x.stock!=null&&String(x.stock).trim()&&Number.isFinite(qty)){r[3]=qty;r[7]=true}
+  }else{
+   if(customer)r[0]=customer
+   // Latest job card of this item from Production V3 SQL (only the latest, never older ones)
+   const ljc=String(x.jc||'').trim()
+   if(ljc&&!r[6].some(p=>String(p.jc||'').trim()===ljc))r[6].push({date:String(x.jc_date||'').slice(0,10),jc:ljc,wo:String(x.jc_wo||''),qty:Number(x.jc_plan)||0,name,origin:'Latest job card'})
+   if(!r[7]&&x.stock!=null&&String(x.stock).trim()&&Number.isFinite(qty)){r[3]=qty;r[7]=true}
+  }
  }
  return [...map.values()].sort((a,b)=>a[0].localeCompare(b[0])||a[2].localeCompare(b[2]))
 }
