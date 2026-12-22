@@ -374,7 +374,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  $('suggest').disabled=verify?broken:blocked||pending.length>0;$('saveSQL').disabled=false
  $('approve').disabled=broken
  const marks=Object.values(plan.mark).filter(d=>d.n>0)
- $('print').textContent='Print selected ('+count+')'
+ $('print').textContent=(simple?'Print (':'Print selected (')+count+')'
  $('print').disabled=$('pdf').disabled=blocked
  $('csv').disabled=blocked||pending.length>0
  const checked=marks.filter(d=>d.v!=null)
@@ -705,7 +705,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!task){task={base:sqlBase};pendingWrites.set(k,task)}
  task.next={out,entries,rev:editNo}
  plan.syncPending=true;save(true)
- syncMessage('Saving '+entries.length+' items to SQL…')
+ syncMessage('Saving plan… ('+entries.length+' items)')
  const start=async()=>{
  if(task.running||!task.next)return
  task.running=true
@@ -733,7 +733,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }else if(local&&local.syncPending&&local.loadingBase===task.originalBase){
  local.loadingBase=task.base;local.syncPending=!!task.next;localStorage.setItem(k,JSON.stringify(local))
  }
- report('SQL saved and checked · '+date+' · '+entries.length+' items · Qty '+entries.reduce((n,e)=>n+e[2],0).toLocaleString('en-IN'))
+ report('✓ Plan auto-saved · '+date+' · '+entries.length+' items · Qty '+entries.reduce((n,e)=>n+e[2],0).toLocaleString('en-IN'))
  }catch(e){report('Not confirmed in SQL · '+(e.message||'Retry Save plan'),true)}
  finally{
  task.running=false
@@ -1386,7 +1386,9 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  review.id='review';review.hidden=true;board.after(review)
  review.innerHTML='<div id="overview"></div><div class="actions"></div>'
- review.lastElementChild.append($('saveSQL'),$('print'),$('pdf'),$('resetPlan'),$('undoPlan'))
+ review.lastElementChild.append($('saveSQL'),$('resetPlan'),$('undoPlan'))
+ // Plans auto-save to SQL; Print / PDF always on the toolbar
+ tools.append($('print'),$('pdf'));$('pdf').textContent='PDF'
  $('resetPlan').textContent='Delete plan'
  $('resetPlan').style.background='#a33326'
  $('undoPlan').textContent='Restore draft'
