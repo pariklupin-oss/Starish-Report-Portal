@@ -9,7 +9,7 @@ async function rpc(fn,body){const r=await fetch(URL_+fn,{method:'POST',headers:{
 
 // Mill names as used in the plant's Daily Unloading Report (vendor in ERP -> mill name). Others show the ERP vendor name.
 const MILL={'New Rain Papers Pvt Ltd':'SRI ANDAL','Balaji Malts Private Limited':'BALAJI','OM SREE PAPERTEK PRIVATE LIMITED':'OM SREE','Krafton Papers India Private Limited':'KRAFTON'};
-const mill=v=>MILL[v]||v;
+const mill=v=>/new rain/i.test(v||'')?'SRI ANDAL':(MILL[v]||v); // all New Rain entities count as SRI ANDAL
 const S={root:null,rows:[],from:'',to:'',busy:false,err:'',open:{}};
 const CSS=`<style>
 .riv .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:8px 0}.riv .bar label{display:flex;flex-direction:column;font-size:12px;color:#607d8b}
@@ -21,7 +21,7 @@ const CSS=`<style>
 .riv a{cursor:pointer;color:#0d47a1;text-decoration:none}.riv .hold{color:#7b1fa2;font-weight:700}.riv .muted{color:#78909c;font-size:12px}
 </style>`;
 
-function vendors(){const V={};S.rows.forEach(g=>{const k=g.supplier;const v=V[k]=V[k]||{supplier:k,mill:mill(k),reels:0,kg:0,hold:0,grns:[]};v.reels+=num(g.reels);v.kg+=num(g.kg);v.hold+=num(g.hold);v.grns.push(g);});return Object.values(V).sort((a,b)=>b.kg-a.kg);}
+function vendors(){const V={};S.rows.forEach(g=>{const k=mill(g.supplier);const v=V[k]=V[k]||{supplier:'',sups:[],mill:k,reels:0,kg:0,hold:0,grns:[]};v.reels+=num(g.reels);v.kg+=num(g.kg);v.hold+=num(g.hold);v.grns.push(g);if(!v.sups.includes(g.supplier)){v.sups.push(g.supplier);v.supplier=v.sups.join(' + ');}});return Object.values(V).sort((a,b)=>b.kg-a.kg);}
 
 function draw(){const el=S.root;if(!el)return;const V=vendors();const T=V.reduce((a,v)=>({reels:a.reels+v.reels,kg:a.kg+v.kg,hold:a.hold+v.hold,grn:a.grn+v.grns.length}),{reels:0,kg:0,hold:0,grn:0});
  const k=(v,l)=>`<div class="kpi"><b>${v}</b><small>${l}</small></div>`;
@@ -34,8 +34,8 @@ function draw(){const el=S.root;if(!el)return;const V=vendors();const T=V.reduce
  <div class="kpis">${k(V.length,'Vendors')}${k(T.grn,'GRNs')}${k(kg(T.reels),'Reels')}${k(tn(T.kg)+' t','Weight')}${k(kg(T.hold),'Reels in QC hold')}</div>
  ${V.length?`<h3 style="margin:6px 0">Daily Unloading Report — ${dmy(S.from)}${S.to!==S.from?' to '+dmy(S.to):''}</h3><div class="table-wrap" style="max-width:720px;margin-bottom:14px"><table><thead><tr><th>Sl No</th><th>Mill Name</th><th class="n">Vehicle No.</th><th class="n">Reel Qty</th><th class="n">Total Weight (kg)</th></tr></thead><tbody>${V.map((v,i)=>`<tr><td>${i+1}</td><td><b>${esc(v.mill)}</b>${v.mill!==v.supplier?`<div class="muted">${esc(v.supplier)}</div>`:''}</td><td class="n">${v.grns.length}</td><td class="n">${kg(v.reels)}</td><td class="n">${kg(v.kg)}</td></tr>`).join('')}</tbody><tfoot><tr class="v"><td></td><td>TOTAL</td><td class="n">${T.grn}</td><td class="n">${kg(T.reels)}</td><td class="n">${kg(T.kg)}</td></tr></tfoot></table></div><h3 style="margin:6px 0">Detail — vendor, GRN and reels</h3>`:''}
  <div class="table-wrap"><table><thead><tr><th>Vendor / GRN / Reel</th><th>Date</th><th class="n">Reels</th><th class="n">Weight (kg)</th><th class="n">Weight (t)</th><th class="n">QC hold reels</th></tr></thead><tbody>
- ${V.map(v=>{const ok='v|'+v.supplier,op=S.open[ok];return `<tr class="v"><td><a data-k="${esc(ok)}">${op?'▾':'▸'} ${esc(v.supplier)}</a> <span class="muted">(${v.grns.length} GRN)</span></td><td></td><td class="n">${kg(v.reels)}</td><td class="n">${kg(v.kg)}</td><td class="n">${tn(v.kg)}</td><td class="n ${v.hold?'hold':''}">${kg(v.hold)}</td></tr>`+
-  (op?v.grns.map(g=>{const gk='g|'+g.day+'|'+g.grn,gop=S.open[gk];return `<tr class="g"><td style="padding-left:26px"><a data-k="${esc(gk)}">${gop?'▾':'▸'} ${esc(g.grn||'(no GRN no)')}</a></td><td>${dmy(g.day)}</td><td class="n">${kg(g.reels)}</td><td class="n">${kg(g.kg)}</td><td class="n">${tn(g.kg)}</td><td class="n ${g.hold?'hold':''}">${kg(g.hold)}</td></tr>`+
+ ${V.map(v=>{const ok='v|'+v.supplier,op=S.open[ok];return `<tr class="v"><td><a data-k="${esc(ok)}">${op?'▾':'▸'} ${esc(v.mill)}</a> <span class="muted">${v.mill!==v.supplier?esc(v.supplier)+' · ':''}(${v.grns.length} GRN)</span></td><td></td><td class="n">${kg(v.reels)}</td><td class="n">${kg(v.kg)}</td><td class="n">${tn(v.kg)}</td><td class="n ${v.hold?'hold':''}">${kg(v.hold)}</td></tr>`+
+  (op?v.grns.map(g=>{const gk='g|'+g.day+'|'+g.grn,gop=S.open[gk];return `<tr class="g"><td style="padding-left:26px"><a data-k="${esc(gk)}">${gop?'▾':'▸'} ${esc(g.grn||'(no GRN no)')}</a>${v.sups.length>1?' <span class="muted">'+esc(g.supplier)+'</span>':''}</td><td>${dmy(g.day)}</td><td class="n">${kg(g.reels)}</td><td class="n">${kg(g.kg)}</td><td class="n">${tn(g.kg)}</td><td class="n ${g.hold?'hold':''}">${kg(g.hold)}</td></tr>`+
    (gop?(g.list||[]).map(r=>`<tr class="r"><td style="padding-left:52px">Reel ${esc(r.reel)} <span class="muted">· mill ${esc(r.mill||'—')}</span></td><td>${esc(r.gsm)} GSM · ${esc(r.bf)} BF · ${esc(r.size)} cm · ${esc(r.shade||'')}</td><td></td><td class="n">${kg(r.kg)}</td><td></td><td class="n ${/hold/i.test(r.qc)?'hold':''}">${esc(r.qc||'')}</td></tr>`).join(''):'');}).join(''):'');}).join('')}
  </tbody>${V.length?`<tfoot><tr class="v"><td>Total</td><td></td><td class="n">${kg(T.reels)}</td><td class="n">${kg(T.kg)}</td><td class="n">${tn(T.kg)}</td><td class="n">${kg(T.hold)}</td></tr></tfoot>`:''}</table>
  ${V.length?'':`<p class="empty">${S.busy?'Loading…':'No reels received on GRN in these dates.'}</p>`}</div></div></div>`;

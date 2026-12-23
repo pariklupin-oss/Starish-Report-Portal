@@ -46,7 +46,7 @@ const MJS='Manual Job Sheet',canViewMjs=()=>canViewAlt()||viewExtra(MJS)||report
 // 17-12-2026: Paper P&L also as its own report under Material & Stock (same module as Job Paper Status > Paper P&L)
 const PPL='Paper P&L';function pplHtml(){setTimeout(()=>{const el=document.getElementById('pplRoot');if(el&&!el.dataset.on){el.dataset.on='1';import('./paperpl.js?v=30').then(m=>m.mountPaperPL(el,{from:($('#from')||{}).value,to:($('#to')||{}).value,shift:($('#shift')||{}).value})).catch(e=>{el.innerHTML='<div class="card">'+esc(e.message)+'</div>';});}},0);return '<div id="pplRoot"></div>';}
 // 23-12-2026: Reel Inward vendor-wise (GRN reels per vendor per day)
-const RIV='Reel Inward (Vendor-wise)';function rivHtml(){setTimeout(()=>{const el=document.getElementById('rivRoot');if(el&&!el.dataset.on){el.dataset.on='1';import('./reelinward.js?v=2').then(m=>m.mountReelInward(el)).catch(e=>{el.innerHTML='<div class="card">'+esc(e.message)+'</div>';});}},0);return '<div id="rivRoot"></div>';}
+const RIV='Reel Inward (Vendor-wise)';function rivHtml(){setTimeout(()=>{const el=document.getElementById('rivRoot');if(el&&!el.dataset.on){el.dataset.on='1';import('./reelinward.js?v=3').then(m=>m.mountReelInward(el)).catch(e=>{el.innerHTML='<div class="card">'+esc(e.message)+'</div>';});}},0);return '<div id="rivRoot"></div>';}
 // 14-12-2026: Paper P&L (job card wise expected vs actual paper, GSM + mill) — same access as Alternate Paper.
 const PAPER_VIEWS=()=>['Jobs','Paper Plan','Purchase Request','Spec Check',...(canViewAlt()?['Alternate Paper','Paper P&L']:[])];
 const BOARD='Board Stock', canViewBoard=()=>admin()||plant()||viewExtra(BOARD);
