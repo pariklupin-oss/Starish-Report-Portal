@@ -7,6 +7,9 @@ const dmy=s=>s?String(s).slice(0,10).split('-').reverse().join('-'):'';
 const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 async function rpc(fn,body){const r=await fetch(URL_+fn,{method:'POST',headers:{apikey:KEY_,Authorization:'Bearer '+KEY_,'Content-Type':'application/json'},body:JSON.stringify(body||{})});const t=await r.text();let j=null;try{j=t?JSON.parse(t):null}catch{}if(!r.ok)throw Error((j&&(j.message||j.hint))||('Server error '+r.status));return j;}
 
+// Mill names as used in the plant's Daily Unloading Report (vendor in ERP -> mill name). Others show the ERP vendor name.
+const MILL={'New Rain Papers Pvt Ltd':'SRI ANDAL','Balaji Malts Private Limited':'BALAJI','OM SREE PAPERTEK PRIVATE LIMITED':'OM SREE','Krafton Papers India Private Limited':'KRAFTON'};
+const mill=v=>MILL[v]||v;
 const S={root:null,rows:[],from:'',to:'',busy:false,err:'',open:{}};
 const CSS=`<style>
 .riv .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:8px 0}.riv .bar label{display:flex;flex-direction:column;font-size:12px;color:#607d8b}
@@ -18,7 +21,7 @@ const CSS=`<style>
 .riv a{cursor:pointer;color:#0d47a1;text-decoration:none}.riv .hold{color:#7b1fa2;font-weight:700}.riv .muted{color:#78909c;font-size:12px}
 </style>`;
 
-function vendors(){const V={};S.rows.forEach(g=>{const k=g.supplier;const v=V[k]=V[k]||{supplier:k,reels:0,kg:0,hold:0,grns:[]};v.reels+=num(g.reels);v.kg+=num(g.kg);v.hold+=num(g.hold);v.grns.push(g);});return Object.values(V).sort((a,b)=>b.kg-a.kg);}
+function vendors(){const V={};S.rows.forEach(g=>{const k=g.supplier;const v=V[k]=V[k]||{supplier:k,mill:mill(k),reels:0,kg:0,hold:0,grns:[]};v.reels+=num(g.reels);v.kg+=num(g.kg);v.hold+=num(g.hold);v.grns.push(g);});return Object.values(V).sort((a,b)=>b.kg-a.kg);}
 
 function draw(){const el=S.root;if(!el)return;const V=vendors();const T=V.reduce((a,v)=>({reels:a.reels+v.reels,kg:a.kg+v.kg,hold:a.hold+v.hold,grn:a.grn+v.grns.length}),{reels:0,kg:0,hold:0,grn:0});
  const k=(v,l)=>`<div class="kpi"><b>${v}</b><small>${l}</small></div>`;
@@ -29,6 +32,7 @@ function draw(){const el=S.root;if(!el)return;const V=vendors();const T=V.reduce
  <button type="button" class="pri" id="rivGo">${S.busy?'Loading…':'Show'}</button><button type="button" class="secondary" id="rivCsv">Download Excel (CSV)</button><button type="button" class="secondary" id="rivPdf">Print / PDF</button></div>
  ${S.err?`<p style="color:#c62828">${esc(S.err)}</p>`:''}
  <div class="kpis">${k(V.length,'Vendors')}${k(T.grn,'GRNs')}${k(kg(T.reels),'Reels')}${k(tn(T.kg)+' t','Weight')}${k(kg(T.hold),'Reels in QC hold')}</div>
+ ${V.length?`<h3 style="margin:6px 0">Daily Unloading Report — ${dmy(S.from)}${S.to!==S.from?' to '+dmy(S.to):''}</h3><div class="table-wrap" style="max-width:720px;margin-bottom:14px"><table><thead><tr><th>Sl No</th><th>Mill Name</th><th class="n">Vehicle No.</th><th class="n">Reel Qty</th><th class="n">Total Weight (kg)</th></tr></thead><tbody>${V.map((v,i)=>`<tr><td>${i+1}</td><td><b>${esc(v.mill)}</b>${v.mill!==v.supplier?`<div class="muted">${esc(v.supplier)}</div>`:''}</td><td class="n">${v.grns.length}</td><td class="n">${kg(v.reels)}</td><td class="n">${kg(v.kg)}</td></tr>`).join('')}</tbody><tfoot><tr class="v"><td></td><td>TOTAL</td><td class="n">${T.grn}</td><td class="n">${kg(T.reels)}</td><td class="n">${kg(T.kg)}</td></tr></tfoot></table></div><h3 style="margin:6px 0">Detail — vendor, GRN and reels</h3>`:''}
  <div class="table-wrap"><table><thead><tr><th>Vendor / GRN / Reel</th><th>Date</th><th class="n">Reels</th><th class="n">Weight (kg)</th><th class="n">Weight (t)</th><th class="n">QC hold reels</th></tr></thead><tbody>
  ${V.map(v=>{const ok='v|'+v.supplier,op=S.open[ok];return `<tr class="v"><td><a data-k="${esc(ok)}">${op?'▾':'▸'} ${esc(v.supplier)}</a> <span class="muted">(${v.grns.length} GRN)</span></td><td></td><td class="n">${kg(v.reels)}</td><td class="n">${kg(v.kg)}</td><td class="n">${tn(v.kg)}</td><td class="n ${v.hold?'hold':''}">${kg(v.hold)}</td></tr>`+
   (op?v.grns.map(g=>{const gk='g|'+g.day+'|'+g.grn,gop=S.open[gk];return `<tr class="g"><td style="padding-left:26px"><a data-k="${esc(gk)}">${gop?'▾':'▸'} ${esc(g.grn||'(no GRN no)')}</a></td><td>${dmy(g.day)}</td><td class="n">${kg(g.reels)}</td><td class="n">${kg(g.kg)}</td><td class="n">${tn(g.kg)}</td><td class="n ${g.hold?'hold':''}">${kg(g.hold)}</td></tr>`+
@@ -44,11 +48,14 @@ function csv(){const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const L=[['Da
  S.rows.forEach(g=>(g.list||[]).forEach(r=>L.push([dmy(g.day),g.supplier,g.grn,r.reel,r.mill,r.gsm,r.bf,r.size,r.shade,r.kg,r.qc].map(q).join(','))));
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+L.join('\n')],{type:'text/csv'}));a.download=`reel_inward_vendor_${S.from}_${S.to}.csv`;a.click();}
 
-function pdf(){const V=vendors();if(!V.length){alert('Nothing to print.');return;}const T=V.reduce((a,v)=>({reels:a.reels+v.reels,kg:a.kg+v.kg,hold:a.hold+v.hold}),{reels:0,kg:0,hold:0});
- const rows=V.map(v=>`<tr class="v"><td>${esc(v.supplier)}</td><td></td><td class="n">${kg(v.reels)}</td><td class="n">${kg(v.kg)}</td><td class="n">${kg(v.hold)}</td></tr>`+v.grns.map(g=>`<tr><td style="padding-left:16px">${esc(g.grn||'')}</td><td>${dmy(g.day)}</td><td class="n">${kg(g.reels)}</td><td class="n">${kg(g.kg)}</td><td class="n">${kg(g.hold)}</td></tr>`).join('')).join('');
- const h=`<!doctype html><html><head><meta charset="utf-8"><title>Reel Inward Vendor-wise ${dmy(S.from)} to ${dmy(S.to)}</title><style>@page{size:A4;margin:12mm}body{font-family:Arial;font-size:11px}h1{font-size:16px;margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #999;padding:4px 5px}th{background:#e8e8e8;text-align:left}.n{text-align:right}tr.v td{background:#fff1e3;font-weight:700}</style></head><body>
- <b>STARISH AUTOPAC PVT LTD</b><h1>Reel Inward — Vendor-wise</h1><div>${dmy(S.from)} to ${dmy(S.to)} · ${V.length} vendors · ${kg(T.reels)} reels · ${tn(T.kg)} t · QC hold ${kg(T.hold)} reels</div>
- <table><thead><tr><th>Vendor / GRN</th><th>Date</th><th class="n">Reels</th><th class="n">Weight (kg)</th><th class="n">QC hold reels</th></tr></thead><tbody>${rows}</tbody><tfoot><tr class="v"><td>Total</td><td></td><td class="n">${kg(T.reels)}</td><td class="n">${kg(T.kg)}</td><td class="n">${kg(T.hold)}</td></tr></tfoot></table></body></html>`;
+function pdf(){const V=vendors();if(!V.length){alert('Nothing to print.');return;}const T=V.reduce((a,v)=>({reels:a.reels+v.reels,kg:a.kg+v.kg,grn:a.grn+v.grns.length}),{reels:0,kg:0,grn:0});
+ const dt=dmy(S.from)+(S.to!==S.from?' to '+dmy(S.to):'');
+ const h=`<!doctype html><html><head><meta charset="utf-8"><title>Daily Unloading Report ${dt}</title><style>@page{size:A4;margin:14mm}body{font-family:Arial;font-size:13px}table{border-collapse:collapse;width:100%;max-width:640px}th,td{border:1.5px solid #000;padding:6px 8px}th{background:#c6efce}.t th{background:#c6efce;font-size:16px}.n{text-align:right}.c{text-align:center}tfoot td{background:#ffff00;font-weight:700}</style></head><body>
+ <table class="t"><tr><th colspan="4" style="text-align:center">DAILY UNLOADING REPORT</th><th>DATE-${dt}</th></tr>
+ <tr><th class="c">SL NO.</th><th>MILL NAME</th><th class="c">VEHICLE NO.</th><th class="c">REEL QTY</th><th class="c">TOTAL WEIGHT</th></tr>
+ ${V.map((v,i)=>`<tr><td class="c">${i+1}</td><td>${esc(v.mill)}</td><td class="c">${v.grns.length}</td><td class="c">${kg(v.reels)}</td><td class="n">${kg(v.kg)}</td></tr>`).join('')}
+ <tfoot><tr><td></td><td>TOTAL</td><td class="c">${T.grn}</td><td class="c">${kg(T.reels)}</td><td class="n">${kg(T.kg)}</td></tr></tfoot></table>
+ <p style="font-size:10px;color:#555">Vehicle No. = number of GRNs. Source: ERP GRN (reels incl. QC hold).</p></body></html>`;
  const w=window.open('','_blank');if(w){w.document.write(h);w.document.close();setTimeout(()=>{w.focus();w.print();},400);}}
 
 async function load(){S.busy=true;S.err='';draw();try{S.rows=await rpc('reel_inward_vendor',{p_from:S.from,p_to:S.to})||[];}catch(e){S.err='Could not load: '+e.message;S.rows=[];}S.busy=false;draw();}
