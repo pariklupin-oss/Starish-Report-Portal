@@ -1357,7 +1357,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
   @media(max-width:760px){#pva .pbar label{flex:1 1 40%}#pva .pbar button{flex:1 1 100%}}
   `
   const iso=d=>d.toISOString().slice(0,10)
-  pva.innerHTML='<div class="pbar"><label>From<input type="date" id="pvaFrom"></label><label>To<input type="date" id="pvaTo"></label><button id="pvaGo">Show report</button></div><div class="chips" id="pvaChips"></div><div id="pvaList" class="mut">Choose dates and tap Show report.</div>'
+  pva.innerHTML='<div class="pbar"><label>From<input type="date" id="pvaFrom"></label><label>To<input type="date" id="pvaTo"></label><button id="pvaGo">Show report</button><button id="pvaPrint" type="button">Print / PDF</button></div><div class="chips" id="pvaChips"></div><div id="pvaList" class="mut">Choose dates and tap Show report.</div>'
   let rows=[],filt=''
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
   const fmt=n=>Number(n||0).toLocaleString('en-IN')
@@ -1376,6 +1376,15 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
      ((r.inv_veh||r.veh)?'<div class="mut">Vehicle: '+esc(r.inv_veh||r.veh)+'</div>':'')+'</div>'}).join(''):'<p class="mut">No rows.</p>'
   }
   pva.querySelector('#pvaChips').onclick=e=>{const c=e.target.closest('[data-f]');if(!c)return;filt=c.dataset.f;drawPva()}
+  pva.querySelector('#pvaPrint').onclick=()=>{const list=rows.filter(r=>!filt||r.status===filt);if(!list.length){alert('Tap Show report first.');return}
+   const f=pva.querySelector('#pvaFrom').value,t=pva.querySelector('#pvaTo').value,cnt={},dr=dmy(f)+(f!==t?' to '+dmy(t):'');rows.forEach(r=>cnt[r.status]=(cnt[r.status]||0)+1)
+   const P=list.reduce((a,r)=>a+(r.status==='Unplanned'?0:Number(r.plan||0)),0),I=list.reduce((a,r)=>a+Number(r.inv_qty||0),0)
+   const col={Short:'#fde2e1',Excess:'#fff1c2','Not dispatched':'#e6e6e6',Match:'#d8f0e2',Unplanned:'#dfe9fb'}
+   const h='<!doctype html><html><head><meta charset="utf-8"><title>Dispatch Plan vs Actual '+dr+'</title><style>@page{size:A4 landscape;margin:8mm}body{font-family:Arial,sans-serif;font-size:11px;margin:0}h1{font-size:16px;margin:0 0 2px}table{width:100%;border-collapse:collapse;margin-top:6px}th,td{border:1px solid #888;padding:3px 5px;vertical-align:top}th{background:#14334a;color:#fff;text-align:left}.n{text-align:right;white-space:nowrap}tfoot td{font-weight:700;background:#eef3f2}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style></head><body><b>STARISH AUTOPAC PVT LTD</b><h1>Dispatch Plan vs Actual</h1><div>'+dr+(filt?' · Filter: '+esc(filt):'')+' · '+['Short','Excess','Not dispatched','Match','Unplanned'].filter(k=>cnt[k]).map(k=>k+' '+cnt[k]).join(' · ')+'</div>'+
+    '<table><thead><tr><th>#</th><th>Status</th><th>Date</th><th>Customer</th><th>Item</th><th>Code</th><th>JC</th><th class="n">Plan</th><th class="n">Invoiced</th><th class="n">Diff</th><th>Invoice</th><th>Vehicle</th></tr></thead><tbody>'+
+    list.map((r,i)=>'<tr><td>'+(i+1)+'</td><td style="background:'+(col[r.status]||'#fff')+';font-weight:700;white-space:nowrap">'+esc(r.status)+'</td><td style="white-space:nowrap">'+dmy(r.date)+'</td><td>'+esc(r.customer)+'</td><td>'+esc(r.name||'')+'</td><td>'+esc(r.code)+'</td><td>'+(r.jc&&r.jc!=='—'?esc(r.jc):'')+'</td><td class="n">'+(r.status==='Unplanned'?'':fmt(r.plan))+'</td><td class="n">'+fmt(r.inv_qty)+'</td><td class="n">'+(r.diff?(r.diff>0?'+':'')+fmt(r.diff):'')+'</td><td>'+(r.invoices||[]).filter(Boolean).map(esc).join(', ')+'</td><td>'+esc(r.inv_veh||r.veh||'')+'</td></tr>').join('')+
+    '</tbody><tfoot><tr><td colspan="7">Total ('+list.length+' rows)</td><td class="n">'+fmt(P)+'</td><td class="n">'+fmt(I)+'</td><td colspan="3"></td></tr></tfoot></table></body></html>'
+   const w=window.open('','_blank');if(!w){alert('Allow pop-ups to print.');return}w.document.write(h);w.document.close();setTimeout(()=>{w.focus();w.print()},400)}
   pva.querySelector('#pvaGo').onclick=async()=>{
    const f=pva.querySelector('#pvaFrom').value,t=pva.querySelector('#pvaTo').value;if(!f||!t)return
    const L=pva.querySelector('#pvaList');L.textContent='Loading…'
