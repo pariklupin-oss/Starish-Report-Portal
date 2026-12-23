@@ -20,7 +20,7 @@ export function workspaceGroup(view) {
  return '';
 }
 export function workspaceNeedsReload(state, request) {
- refreshDispatchMenu(state,request.view)
+ // refreshDispatchMenu(state,request.view) // 23-12-2026: Dispatch Planning removed from sidebar
  const group=workspaceGroup(request.view);
  if(!state || !group) return false;
  if(state._workspaceFrom!==undefined && (state._workspaceFrom!==request.from || state._workspaceTo!==request.to)) return true;
