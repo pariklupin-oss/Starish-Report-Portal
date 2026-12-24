@@ -110,7 +110,7 @@ function draw(){const el=S.root;if(!el)return;
   ${S.err?`<p class="miss tag">${esc(S.err)}</p>`:''}
   ${kpis(S.rows)}
   <div class="chips bar">${chip('all','All')}${chip('gap','Gaps')}${chip('ok','As planned')}${chip('part','Partly')}${chip('miss','Not dispatched')}${chip('un','Not planned')}${chip('wait','Waiting')}</div>
-  <div class="table-wrap"><table><thead><tr><th>Date</th><th>Customer</th><th>Status</th><th class="n">Plan qty</th><th class="n">Invoiced qty</th><th>Invoice no.</th><th>Planned vehicles</th><th>Actual vehicles</th><th>Loading</th></tr></thead><tbody>
+  ${vehHtml()}<div class="table-wrap"><table><thead><tr><th>Date</th><th>Customer</th><th>Status</th><th class="n">Plan qty</th><th class="n">Invoiced qty</th><th>Invoice no.</th><th>Planned vehicles</th><th>Actual vehicles</th><th>Loading</th></tr></thead><tbody>
   ${rows.map((r,ix)=>{const s=status(r),key=r.date+'|'+r.customer,op=S.open[key];
     const sh=(r.sheets||[]).map(x=>`${esc(x.vehicle_no||'—')} · ${esc(x.status||'')}${x.weighment?' · '+fmt(x.weighment)+' kg':''}`).join('<br>')||'—';
     return `<tr><td>${dmy(r.date)}</td><td><a href="#" data-k="${esc(key)}">${op?'▾':'▸'} ${esc(r.customer)}</a></td><td><span class="tag ${s.k}">${s.t}${s.p!=null&&s.k!=='ok'?' '+Math.round(s.p*100)+'%':''}</span></td><td class="n">${fmt(s.plan)}</td><td class="n">${fmt(s.act)}</td><td>${(r.inv||[]).map(esc).join('<br>')||'—'}</td><td>${esc(vehTxt(r.plan_veh))}</td><td>${esc(vehTxt(r.act_veh))}</td><td>${sh}</td></tr>`+
@@ -119,6 +119,7 @@ function draw(){const el=S.root;if(!el)return;
   el.querySelector('#pvaGo').onclick=()=>{S.from=el.querySelector('#pvaFrom').value;S.to=el.querySelector('#pvaTo').value;load();};
   el.querySelector('#pvaCsv').onclick=csv;
   el.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{S.f=b.dataset.f;draw();});
+  el.querySelectorAll('[data-vk]').forEach(a=>a.onclick=e=>{e.preventDefault();S.vopen=S.vopen||{};S.vopen[a.dataset.vk]=!S.vopen[a.dataset.vk];draw();});
   el.querySelectorAll('[data-k]').forEach(a=>a.onclick=e=>{e.preventDefault();S.open[a.dataset.k]=!S.open[a.dataset.k];draw();});}
 
 function csv(){const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const L=[['Date','Customer','Status','Item code','Item','Plan qty','Invoiced qty','Invoice no.','Difference','Pending qty','Planned vehicles','Actual vehicles'].map(q).join(',')];
@@ -155,12 +156,21 @@ function mergePlan(rows,date,raw){
  else if(pending)r.plan_veh.push({type:'Unassigned',no:''})
  }
 }
+function vehHtml(){
+ const V=S.veh;if(V===null)return '<p class="muted">Vehicle-wise report unavailable.</p>';if(!V||!V.length)return ''
+ const op=S.vopen||{},c=t=>V.filter(v=>v.status===t).length,cls={Gone:'ok','Not gone':'miss','Unplanned vehicle':'un'}
+ const rows=V.map(v=>{const key=v.date+'|'+v.veh,o=op[key],p=num(v.plan),a=num(v.actual)
+  return `<tr><td>${dmy(v.date)}</td><td><a href="#" data-vk="${esc(key)}">${o?'▾':'▸'} ${esc(v.veh)}</a>${v.groups?' <span class="muted">'+esc(v.groups)+'</span>':''}</td><td><span class="tag ${cls[v.status]||''}">${esc(v.status)}</span></td><td class="n">${v.plan==null?'—':fmt(p)}</td><td class="n">${v.actual==null?'—':fmt(a)}</td><td class="n">${v.plan==null?'—':Math.max(0,p-a)?fmt(Math.max(0,p-a)):'0'}</td><td>${(v.invoices||[]).map(esc).join('<br>')||'—'}</td></tr>`+
+  (o?(v.items||[]).map(i=>{const d=num(i.actual)-num(i.plan);return `<tr class="sub"><td></td><td colspan="2">${esc(i.customer||'')}<br><b>${esc(i.name||i.code)}</b> <span class="muted">${esc(i.code||'')}</span></td><td class="n">${i.plan==null?'—':fmt(i.plan)}</td><td class="n">${i.actual==null?'—':fmt(i.actual)}</td><td class="n ${d<0?'miss':d>0?'un':'ok'}">${i.plan==null?'Not in plan':d<0?'Pending '+fmt(-d):d===0?'OK':'Extra '+fmt(d)}</td><td class="muted">${(i.inv||[]).map(esc).join(', ')||'—'}</td></tr>`}).join(''):'')}).join('')
+ return `<h3 style="margin:18px 0 6px">Vehicle-wise</h3><p class="muted">Planned ${c('Gone')+c('Not gone')} · Gone ${c('Gone')} · Not gone ${c('Not gone')} · Unplanned vehicles ${c('Unplanned vehicle')}. Click a vehicle for customer, item and qty.</p>
+ <div class="table-wrap"><table><thead><tr><th>Date</th><th>Vehicle</th><th>Status</th><th class="n">Plan qty</th><th class="n">Invoiced qty</th><th class="n">Pending qty</th><th>Invoice no.</th></tr></thead><tbody>${rows}</tbody></table></div><h3 style="margin:18px 0 6px">Customer-wise</h3>`
+}
 async function load(){
  const id=++serial,from=S.from,to=S.to
  S.busy=true;S.err='';S.rows=[];S.invoices=[];S.warn='';draw()
  try{
  if(!from||!to||from>to)throw Error('Check report dates.')
- const [report,inv]=await Promise.allSettled([rpc('dsp_plan_vs_actual',{p_from:from,p_to:to}),S.invoiceReader?S.invoiceReader(from,to):Promise.resolve([])])
+ const [report,inv,_veh]=await Promise.allSettled([rpc('dsp_plan_vs_actual',{p_from:from,p_to:to}),rpc('dsp_vehicle_pva',{p_from:from,p_to:to}).then(v=>{if(id===serial)S.veh=Array.isArray(v)?v:[]}).catch(()=>{if(id===serial)S.veh=null}),S.invoiceReader?S.invoiceReader(from,to):Promise.resolve([])])
  if(id!==serial)return
  if(report.status==='rejected')throw report.reason
  const rows=report.value||[]
