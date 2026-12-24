@@ -663,7 +663,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  box.textContent='Reading Job Status dispatch records…'
  try{
  if(!readJobs&&sql){
- const records=await sql('dsp_plan_vs_actual',{p_from:day,p_to:day})
+ const records=await sql('dsp_plan_vs_actual_items',{p_from:day,p_to:day})
  if(id!==comparisonId)return
  const table=document.createElement('table')
  const header=table.insertRow()
@@ -1394,7 +1394,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
   pva.querySelector('#pvaGo').onclick=async()=>{
    const f=pva.querySelector('#pvaFrom').value,t=pva.querySelector('#pvaTo').value;if(!f||!t)return
    const L=pva.querySelector('#pvaList');L.textContent='Loading…'
-   try{const r=await sql('dsp_plan_vs_actual',{p_from:f<=t?f:t,p_to:f<=t?t:f});rows=[...(r?.rows||[]),...(r?.unplanned||[])];filt='';drawPva()}catch(e){L.textContent='Could not load report: '+e.message}
+   try{const r=await sql('dsp_plan_vs_actual_items',{p_from:f<=t?f:t,p_to:f<=t?t:f});rows=[...(r?.rows||[]),...(r?.unplanned||[])];filt='';drawPva()}catch(e){L.textContent='Could not load report: '+e.message}
   }
   pvaBtn.onclick=()=>{pva.hidden=!pva.hidden;pvaBtn.textContent=pva.hidden?'Plan vs Actual':'Close report'
    if(!pva.hidden){const d=$('day').value||iso(new Date());pva.querySelector('#pvaFrom').value=pva.querySelector('#pvaFrom').value||d;pva.querySelector('#pvaTo').value=pva.querySelector('#pvaTo').value||d;pva.querySelector('#pvaGo').onclick()}}
