@@ -110,19 +110,19 @@ function draw(){const el=S.root;if(!el)return;
   ${S.err?`<p class="miss tag">${esc(S.err)}</p>`:''}
   ${kpis(S.rows)}
   <div class="chips bar">${chip('all','All')}${chip('gap','Gaps')}${chip('ok','As planned')}${chip('part','Partly')}${chip('miss','Not dispatched')}${chip('un','Not planned')}${chip('wait','Waiting')}</div>
-  <div class="table-wrap"><table><thead><tr><th>Date</th><th>Customer</th><th>Status</th><th class="n">Plan qty</th><th class="n">Invoiced qty</th><th>Planned vehicles</th><th>Actual vehicles</th><th>Loading</th></tr></thead><tbody>
+  <div class="table-wrap"><table><thead><tr><th>Date</th><th>Customer</th><th>Status</th><th class="n">Plan qty</th><th class="n">Invoiced qty</th><th>Invoice no.</th><th>Planned vehicles</th><th>Actual vehicles</th><th>Loading</th></tr></thead><tbody>
   ${rows.map((r,ix)=>{const s=status(r),key=r.date+'|'+r.customer,op=S.open[key];
     const sh=(r.sheets||[]).map(x=>`${esc(x.vehicle_no||'—')} · ${esc(x.status||'')}${x.weighment?' · '+fmt(x.weighment)+' kg':''}`).join('<br>')||'—';
-    return `<tr><td>${dmy(r.date)}</td><td><a href="#" data-k="${esc(key)}">${op?'▾':'▸'} ${esc(r.customer)}</a></td><td><span class="tag ${s.k}">${s.t}${s.p!=null&&s.k!=='ok'?' '+Math.round(s.p*100)+'%':''}</span></td><td class="n">${fmt(s.plan)}</td><td class="n">${fmt(s.act)}</td><td>${esc(vehTxt(r.plan_veh))}</td><td>${esc(vehTxt(r.act_veh))}</td><td>${sh}</td></tr>`+
-    (op?(r.items||[]).map(i=>{const d=num(i.actual)-num(i.plan);return `<tr class="sub"><td></td><td colspan="2">${esc(i.name||i.code)} <span class="muted">${esc(i.code)}</span></td><td class="n">${i.plan==null?'—':fmt(i.plan)}</td><td class="n">${i.actual==null?'—':fmt(i.actual)}</td><td colspan="3" class="${d<0?'miss':d>0?'un':'ok'} tag" style="display:table-cell">${i.plan==null?'Not in plan':d<0?'Pending '+fmt(-d):d===0?'OK':'Extra '+fmt(d)}</td></tr>`;}).join(''):'');}).join('')}
+    return `<tr><td>${dmy(r.date)}</td><td><a href="#" data-k="${esc(key)}">${op?'▾':'▸'} ${esc(r.customer)}</a></td><td><span class="tag ${s.k}">${s.t}${s.p!=null&&s.k!=='ok'?' '+Math.round(s.p*100)+'%':''}</span></td><td class="n">${fmt(s.plan)}</td><td class="n">${fmt(s.act)}</td><td>${(r.inv||[]).map(esc).join('<br>')||'—'}</td><td>${esc(vehTxt(r.plan_veh))}</td><td>${esc(vehTxt(r.act_veh))}</td><td>${sh}</td></tr>`+
+    (op?(r.items||[]).map(i=>{const d=num(i.actual)-num(i.plan);return `<tr class="sub"><td></td><td colspan="2">${esc(i.name||i.code)} <span class="muted">${esc(i.code)}</span></td><td class="n">${i.plan==null?'—':fmt(i.plan)}</td><td class="n">${i.actual==null?'—':fmt(i.actual)}</td><td class="muted">${(i.inv||[]).map(esc).join(', ')||'—'}</td><td colspan="3" class="${d<0?'miss':d>0?'un':'ok'} tag" style="display:table-cell">${i.plan==null?'Not in plan':d<0?'Pending '+fmt(-d):d===0?'OK':'Extra '+fmt(d)}</td></tr>`;}).join(''):'');}).join('')}
   </tbody></table>${rows.length?'':`<p class="empty">${S.busy?'Loading…':'No SQL item comparisons found for these dates.'}</p>`}</div></div></div>`;
   el.querySelector('#pvaGo').onclick=()=>{S.from=el.querySelector('#pvaFrom').value;S.to=el.querySelector('#pvaTo').value;load();};
   el.querySelector('#pvaCsv').onclick=csv;
   el.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{S.f=b.dataset.f;draw();});
   el.querySelectorAll('[data-k]').forEach(a=>a.onclick=e=>{e.preventDefault();S.open[a.dataset.k]=!S.open[a.dataset.k];draw();});}
 
-function csv(){const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const L=[['Date','Customer','Status','Item code','Item','Plan qty','Invoiced qty','Difference','Pending qty','Planned vehicles','Actual vehicles'].map(q).join(',')];
-  S.rows.forEach(r=>{const s=status(r);(r.items&&r.items.length?r.items:[{}]).forEach(i=>L.push([dmy(r.date),r.customer,s.t,i.code,i.name,i.plan,i.actual,(i.plan!=null||i.actual!=null)?num(i.actual)-num(i.plan):'',Math.max(0,num(i.plan)-num(i.actual)),vehTxt(r.plan_veh),vehTxt(r.act_veh)].map(q).join(',')));});
+function csv(){const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const L=[['Date','Customer','Status','Item code','Item','Plan qty','Invoiced qty','Invoice no.','Difference','Pending qty','Planned vehicles','Actual vehicles'].map(q).join(',')];
+  S.rows.forEach(r=>{const s=status(r);(r.items&&r.items.length?r.items:[{}]).forEach(i=>L.push([dmy(r.date),r.customer,s.t,i.code,i.name,i.plan,i.actual,(i.inv||[]).join(' / '),(i.plan!=null||i.actual!=null)?num(i.actual)-num(i.plan):'',Math.max(0,num(i.plan)-num(i.actual)),vehTxt(r.plan_veh),vehTxt(r.act_veh)].map(q).join(',')));});
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+L.join('\n')],{type:'text/csv'}));a.download=`dispatch_plan_vs_actual_${S.from}_${S.to}.csv`;a.click();}
 
 let serial=0
