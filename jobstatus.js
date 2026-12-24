@@ -87,7 +87,7 @@ function draw(){if(!root||!root.isConnected)return;
  root.innerHTML='<div id="dispatchRoot"></div>'
  const host=root.querySelector('#dispatchRoot')
  const end=Date.now()+19800000,iso=t=>new Date(t).toISOString().slice(0,10)
- import('./dispatch-quantities.js?v=print3').then(m=>{
+ import('./dispatch-quantities.js?v=plant1').then(m=>{
  if(host.isConnected)m.mount(host,S.data.name,(from,to)=>rpc('planfg_data',{p_code:code,p_from:from,p_to:to}),()=>{S.view='';draw()},undefined,()=>rpc('pv3_list_jobs',{}),()=>rpc('jobstat_list',{p_code:code,p_days:45}),rpc)
  }).catch(e=>{host.textContent=e.message})
  return
@@ -173,7 +173,7 @@ export function mountJobStatus(el){if(!el)return;root=el;root.classList.add('js-
 
 // Isolated planning entry point. No job-status session or code is requested.
 export async function openDispatchPlan(host,owner,manager){
- const m=await import('./dispatch-quantities.js?v=print3')
+ const m=await import('./dispatch-quantities.js?v=plant1')
  if(!host.isConnected)return
  host.textContent=''
  m.mount(host,owner,null,null,null,()=>rpc('pv3_list_jobs',{}),null,rpc,manager)

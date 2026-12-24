@@ -1131,6 +1131,9 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
   const box=document.createElement('div');box.id='vSuggest'
   box.style.cssText='background:#e8f6f2;border:1px solid #b7dcd3;border-radius:10px;padding:8px 10px;margin:6px 0;font-size:14px'
   box.textContent=top.length?('Suggested vehicle: '+top[0][0]+'  ·  used '+top[0][1]+'× for '+scope+(top[1]?'   (also '+top.slice(1,3).map(([v,n])=>v+' '+n+'×').join(', ')+')':'')):'Suggested vehicle: no past dispatch record for this customer yet'
+  const pv=(window.__plantVehicles?window.__plantVehicles():[]).filter(v=>!/road|near|stopped|old|no GPS/i.test(v.st))
+  if(top.length){const want=String(top[0][0]).replace(/\s/g,'').toLowerCase(),here=pv.filter(v=>String(v.size).replace(/\s/g,'').toLowerCase()===want)
+   box.textContent+=here.length?'  ·  ✓ At plant now: '+here.map(v=>v.veh).join(', '):'  ·  No '+top[0][0]+' vehicle at plant now'}
   $('tripTitle').after(box)
  }
  function commit(x,n,jc){
@@ -1401,6 +1404,40 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  review.lastElementChild.append($('saveSQL'),$('resetPlan'),$('undoPlan'))
  // Plans auto-save to SQL; Print / PDF always on the toolbar
  tools.append($('print'),$('pdf'));$('pdf').textContent='PDF'
+ // Vehicles at plant now, live from Starish Transport System (Report_portal Supabase: transport_plant)
+ {const box=document.createElement('section');box.id='plantBox';tools.after(box)
+  root.querySelector('style').textContent+=`
+  #plantBox{border:1px solid #b7dcd3;background:#f2fbf8;border-radius:12px;padding:8px 10px;margin:8px 0}
+  #plantBox .ph{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-weight:600}
+  #plantBox .pc{display:inline-flex;gap:6px;align-items:center;border:1px solid #cfe0dc;background:white;border-radius:99px;padding:4px 10px;margin:3px;font-size:13px;cursor:pointer}
+  #plantBox .pc b{font-weight:700}#plantBox .dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+  #plantBox details{margin-top:4px}#plantBox summary{cursor:pointer;color:#0f766e;font-size:13px}
+  #plantBox .mut{color:#5a6b74;font-size:12px;font-weight:400}`
+  const URL='https://fxzsammdgsqkxvdbuxon.supabase.co/rest/v1/rpc/transport_plant',KEY='sb_publishable_7YQroJfwJ2ViFTjOkXQKBQ_Cxid8PEy'
+  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+  const col={in:'#16a34a',near:'#f59e0b',road:'#3b82f6',other:'#9ca3af'}
+  const group=st=>/near/.test(st)?'near':/road/.test(st)?'road':/stopped|old|no GPS/i.test(st)?'other':'in'
+  const hm=t=>String(t||'').slice(11,16)
+  let plantList=[]
+  window.__plantVehicles=()=>plantList
+  const chip=v=>'<span class="pc" data-veh="'+esc(v.veh)+'" title="'+esc(v.loc||'')+'"><span class="dot" style="background:'+col[group(v.st)]+'"></span><b>'+esc(v.veh)+'</b>'+(v.size?' · '+esc(v.size):'')+(v.who?' <span class="mut">'+esc(v.who)+'</span>':'')+(group(v.st)==='in'&&v.in_at?' <span class="mut">in '+hm(v.in_at)+'</span>':group(v.st)==='near'&&v.far!=null?' <span class="mut">'+Math.round(v.far)+' m</span>':'')+'</span>'
+  async function loadPlant(){
+   try{const r=await fetch(URL,{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+KEY,'Content-Type':'application/json'},body:'{}'});if(!r.ok)throw Error(r.status);const j=await r.json();plantList=Array.isArray(j?.vehicles)?j.vehicles:[]
+    const g={in:[],near:[],road:[],other:[]};plantList.forEach(v=>g[group(v.st)].push(v))
+    const bySize=g.in.reduce((m,v)=>(m[v.size||'?']=(m[v.size||'?']||0)+1,m),{})
+    box.innerHTML='<div class="ph">Vehicles at plant now: '+g.in.length+(g.in.length?' <span class="mut">('+Object.entries(bySize).map(([s,n])=>esc(s)+' × '+n).join(', ')+')</span>':'')+' <span class="mut">· near '+g.near.length+' · on road '+g.road.length+' · updated '+hm(j.now)+'</span></div>'+
+     '<div>'+(g.in.concat(g.near).map(chip).join('')||'<span class="mut">No vehicle in plant right now</span>')+'</div>'+
+     (g.road.length||g.other.length?'<details><summary>On the road / others ('+(g.road.length+g.other.length)+')</summary>'+g.road.concat(g.other).map(chip).join('')+'</details>':'')
+    try{typeof draw==='function'&&draw()}catch(_){}
+   }catch(e){box.innerHTML='<span class="mut">Transport data not available right now</span>'}
+  }
+  box.onclick=e=>{const c=e.target.closest('[data-veh]');if(!c)return;const veh=c.dataset.veh,fp=root.querySelector('#fleetPick'),ex=root.querySelector('#externalPlate')
+   if(!fp)return;const o=[...fp.options].find(x=>x.value.replace(/\W/g,'').toUpperCase()===veh.replace(/\W/g,'').toUpperCase()||x.text.replace(/\W/g,'').toUpperCase().includes(veh.replace(/\W/g,'').toUpperCase()))
+   if(o){fp.value=o.value}else{fp.value='other';if(ex){ex.hidden=false;ex.value=veh;ex.dispatchEvent(new Event('input',{bubbles:true}))}}
+   fp.dispatchEvent(new Event('change',{bubbles:true}))}
+  loadPlant();$('load').addEventListener('click',loadPlant)
+  setInterval(()=>{if(!document.hidden&&host.isConnected)loadPlant()},300000)
+ }
  $('resetPlan').textContent='Delete plan'
  $('resetPlan').style.background='#a33326'
  $('undoPlan').textContent='Restore draft'
