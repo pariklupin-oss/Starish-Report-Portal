@@ -124,6 +124,46 @@ function api(action,data={}){const url=window.PORTAL_CONFIG?.apiUrl;
   window.addEventListener('message',receive);document.body.append(frame,form);form.submit();});}
 
 const S={day:todayIST(),data:null,tab:'today',dept:''};
+/* 25-12-2026: Fixed-date tasks (every month on a day, or once on a date) — kept in Supabase dr_sched.
+   On the due day (or first open after it) the task is added to My tasks; reminder pop-up 3 days and 1 day before. */
+const SCH={list:[],busy:false,url:'https://axgyeppfrcmhwrpxztvv.supabase.co/rest/v1/rpc/',key:'sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT'};
+async function sch(fn,body){const r=await fetch(SCH.url+fn,{method:'POST',headers:{apikey:SCH.key,Authorization:'Bearer '+SCH.key,'Content-Type':'application/json'},body:JSON.stringify(body||{})});const t=await r.text();let j=null;try{j=t?JSON.parse(t):null}catch{}if(!r.ok)throw Error((j&&j.message)||'Server error');return j;}
+const schOwner=()=>String(S.data?.me?.email||S.data?.me?.id||'').trim();
+const schIso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const schD=s=>{const [y,m,d]=String(s).slice(0,10).split('-').map(Number);return new Date(y,m-1,d);};
+const schDmy=s=>String(s).slice(0,10).split('-').reverse().join('-');
+const schOrd=n=>n+(n%100>=11&&n%100<=13?'th':['th','st','nd','rd'][n%10]||'th');
+function schDueIn(s,y,m){const last=new Date(y,m+1,0).getDate();return new Date(y,m,Math.min(s.mday,last));}
+/* due date this month, and next upcoming due date */
+function schDates(s,today){const t=schD(today);if(s.kind==='once')return {cur:s.on_date,next:s.on_date};
+ const cur=schDueIn(s,t.getFullYear(),t.getMonth());let nx=cur;if(cur<t)nx=schDueIn(s,t.getFullYear(),t.getMonth()+1);return {cur:schIso(cur),next:schIso(nx)};}
+const schDays=(a,b)=>Math.round((schD(b)-schD(a))/864e5);
+function schLabel(s){return s.kind==='monthly'?`Every month · ${schOrd(s.mday)}`:`Once · ${schDmy(s.on_date)}`;}
+async function schTick(){if(!S.data||SCH.busy)return;const me=schOwner();if(!me)return;SCH.busy=true;
+ try{SCH.list=await sch('dr_sched_list',{p_owner:me})||[];}catch(e){SCH.busy=false;return;}SCH.busy=false;
+ const today=S.data.today||todayIST();
+ // 1) add due tasks to today's list (only when looking at today)
+ if(isToday())for(const s of SCH.list){const {cur}=schDates(s,today);
+  if(cur>today||(s.last_created&&String(s.last_created).slice(0,10)>=cur))continue;
+  if((S.data.tasks||[]).some(t=>String(t.title).toLowerCase()===String(s.title).toLowerCase())){sch('dr_sched_created',{p_owner:me,p_id:s.id,p_day:cur}).catch(()=>{});continue;}
+  const desc=(s.note?s.note+' · ':'')+(s.kind==='monthly'?'Monthly task ('+schOrd(s.mday)+')':'Fixed-date task')+(cur<today?' — was due '+schDmy(cur):'');
+  const tmp={id:'tmp-'+Date.now()+s.id,title:s.title,description:desc,status:'Pending',own:true,tmp:true};S.data.tasks.push(tmp);render();
+  queueSave('fixed-date · '+s.title,'drSaveTask',{date:S.day,title:s.title,description:desc},res=>{const L=S.data.tasks;const k=L.indexOf(tmp);if(k>=0&&res.task)L[k]=res.task;sch('dr_sched_created',{p_owner:me,p_id:s.id,p_day:cur}).catch(()=>{});},()=>{S.data.tasks=S.data.tasks.filter(x=>x!==tmp);render();});}
+ // 2) reminders 3 days and 1 day before
+ const due=[];for(const s of SCH.list){const {next}=schDates(s,today),n=schDays(today,next);if(n===3||n===1){const k='dr-rem-'+s.id+'-'+next+'-'+n;let seen=false;try{seen=localStorage.getItem(k);}catch{}if(!seen)due.push({s,next,n,k});}}
+ if(due.length)schPopup(due);
+ schAfterRender();}
+function schPopup(due){const o=document.createElement('div');o.style.cssText='position:fixed;inset:0;background:rgba(15,30,45,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+ o.innerHTML=`<div style="background:#fff;border-radius:16px;max-width:440px;width:100%;padding:20px;box-shadow:0 10px 40px rgba(0,0,0,.3)"><div style="font-size:19px;font-weight:800;color:#b45309;margin-bottom:10px">⏰ Upcoming fixed-date work</div>
+ ${due.map(x=>`<div style="border:1px solid #fde68a;background:#fffbeb;border-radius:10px;padding:10px 12px;margin-bottom:8px"><b>${esc(x.s.title)}</b><div style="font-size:13px;color:#92400e">Due ${schDmy(x.next)} — in <b>${x.n} day${x.n>1?'s':''}</b> · ${esc(schLabel(x.s))}</div>${x.s.note?`<div style="font-size:13px;color:#555">${esc(x.s.note)}</div>`:''}</div>`).join('')}
+ <button type="button" class="big go" style="width:100%;margin-top:6px">OK, noted</button></div>`;
+ o.querySelector('button').onclick=()=>{due.forEach(x=>{try{localStorage.setItem(x.k,'1');}catch{}});o.remove();};document.body.appendChild(o);}
+function schAfterRender(){const v=$('#listView');if(!v||!S.data)return;let box=v.querySelector('#schBox');if(!box){box=document.createElement('div');box.id='schBox';const sp=v.lastElementChild;v.insertBefore(box,sp&&sp.style&&sp.style.height?sp:null);}
+ const today=S.data.today||todayIST(),L=SCH.list.slice().sort((a,b)=>schDates(a,today).next.localeCompare(schDates(b,today).next));
+ box.innerHTML=`<div class="sec">My fixed-date tasks (${L.length})</div>`+(L.map(s=>{const {next}=schDates(s,today),n=schDays(today,next);return `<div class="card rt"><div class="tt">${esc(s.title)}</div><div class="meta">${esc(schLabel(s))} · next ${schDmy(next)}${n===0?' (today)':n>0?' (in '+n+' day'+(n>1?'s':'')+')':''}${s.note?' · '+esc(s.note):''}</div><div class="btnrow"><button type="button" class="danger" data-sdel="${s.id}">🗑 Remove</button></div></div>`;}).join('')||'<div class="card empty">No fixed-date task. Tap <b>+ Add to daily list</b> and choose <b>Fixed date</b>.</div>');
+ box.querySelectorAll('[data-sdel]').forEach(b=>b.onclick=async()=>{const s=SCH.list.find(x=>String(x.id)===b.dataset.sdel);if(!s||!confirm('Remove fixed-date task?\n'+s.title))return;try{await sch('dr_sched_del',{p_owner:schOwner(),p_id:s.id});SCH.list=SCH.list.filter(x=>x!==s);schAfterRender();toast('Removed');}catch(e){toast(e.message);}});}
+async function addFixed(title,desc,kind,mday,date){try{const r=await sch('dr_sched_add',{p_owner:schOwner(),p_title:title,p_kind:kind,p_mday:kind==='monthly'?mday:null,p_date:kind==='once'?date:null,p_note:desc});SCH.list.push(r);toast(kind==='monthly'?'Added: every month on the '+schOrd(mday):'Added for '+schDmy(date));schTick();}catch(e){toast('Could not add: '+e.message);}}
+
 const isToday=()=>S.data&&S.day===S.data.today;
 function showLogin(){$('#tabs').hidden=true;$('#boot').hidden=true;$('#app').hidden=true;$('#addBtn').hidden=true;$('#logout').hidden=true;$('#login').hidden=false;$('#who').textContent='Starish Autopac Pvt. Ltd.';}
 function saveCache(){try{localStorage.setItem('dr-cache',JSON.stringify({day:S.day,data:S.data}));}catch{}}
@@ -131,7 +171,7 @@ function showApp(){$('#boot').hidden=true;$('#login').hidden=true;$('#app').hidd
  const d=S.data;$('#who').textContent=d.me.name+(d.me.department?' · '+d.me.department:'')+(d.head?' · Head':'');$('#repTab').hidden=!d.head;if(!d.head&&S.tab==='report')S.tab='today';syncTabs();render();}
 let loadSeq=0;
 async function load(){if(!token)return showLogin();const seq=++loadSeq,day=S.day;$('#refresh').disabled=true;$('#sync').hidden=!S.data;
- try{const data=await api('dailyData',{date:day});if(seq!==loadSeq)return;S.data=data;saveCache();showApp();}
+ try{const data=await api('dailyData',{date:day});if(seq!==loadSeq)return;S.data=data;saveCache();showApp();schTick();}
  catch(e){if(seq!==loadSeq)return;if(/Login expired|Account inactive|login|sign in|session/i.test(e.message)){clearToken();try{localStorage.removeItem('dr-cache');}catch{}S.data=null;showLogin();toast(e.message);}else if(S.data){toast('Could not refresh: '+e.message);}else{$('#boot').hidden=true;$('#app').hidden=false;$('#todayView').innerHTML='<div class="err">'+esc(e.message)+'</div>';}}
  finally{if(seq===loadSeq){$('#refresh').disabled=false;$('#sync').hidden=true;}}}
 const pending=[];let busyOp=null;
@@ -150,7 +190,7 @@ const STL={done:'Done',pnd:'Pending',open:'Not done yet'};
 const kind=t=>t.routineId?'Daily':t.own?'Extra':'Assigned';
 function closeSheet(){const sh=$('#sheet');sh.hidden=true;sh.innerHTML='';document.body.style.overflow='';}
 function openSheet(title,sub,body){const sh=$('#sheet');sh.hidden=false;document.body.style.overflow='hidden';sh.innerHTML=`<header><button type="button" id="closeSheet">✕</button><div class="t"><b>${esc(title)}</b><small>${esc(sub||'')}</small></div></header><main>${body}</main>`;$('#closeSheet').onclick=closeSheet;return sh;}
-function render(){renderToday();renderList();if(S.data.head)renderReport();['today','list','report'].forEach(t=>$('#'+t+'View').hidden=S.tab!==t);}
+function render(){renderToday();renderList();try{schAfterRender();}catch{}if(S.data.head)renderReport();['today','list','report'].forEach(t=>$('#'+t+'View').hidden=S.tab!==t);}
 function taskCard(t,mine){const st=ST(t),edit=mine&&isToday()&&t.status!=='Closed';
  return `<div class="card task ${st}"><div class="top"><div style="min-width:0"><div class="tt">${esc(t.title)}</div><div class="meta"><span class="tag ${kind(t).toLowerCase()}">${kind(t)}</span>${t.description&&t.description!=='Daily routine'?' · '+esc(t.description):''}</div></div><span class="badge ${st}">${STL[st]}</span></div>
  ${t.pendingReason&&st==='pnd'?`<div class="reason"><b>Reason:</b> ${esc(t.pendingReason)}</div>`:''}${st==='done'&&t.workUpdate&&!/^Marked (done|complete)/.test(t.workUpdate)?`<div class="reason ok"><b>Note:</b> ${esc(t.workUpdate)}</div>`:''}${t.removalRequest?'<div class="meta">Delete request sent to management</div>':''}
@@ -183,13 +223,15 @@ function moreSheet(t){if(!t)return;const r=t.routineId?(S.data.routines||[]).fin
  if($('#oDelR'))$('#oDelR').onclick=()=>{closeSheet();delRoutine(r);};}
 function taskForm(t){const edit=!!t;openSheet(edit?'Edit task':'Add task',edit?t.title:S.day,`<form id="tf" class="card">
  <label style="margin-top:0">Task</label><input name="title" required maxlength="200" placeholder="What work?" value="${esc(edit?t.title:'')}">
- ${edit?'':`<label>Add to</label><div class="seg" id="whenSeg"><button type="button" data-w="today" class="on">Only ${S.day===todayIST()?'today':esc(S.day)}</button><button type="button" data-w="daily">Daily list (every day)</button></div>`}
+ ${edit?'':`<label>Add to</label><div class="seg" id="whenSeg"><button type="button" data-w="today" class="on">Only ${S.day===todayIST()?'today':esc(S.day)}</button><button type="button" data-w="daily">Daily list (every day)</button><button type="button" data-w="fixed">Fixed date</button></div>
+ <div id="fxBox" hidden><div class="seg" id="fxSeg" style="margin-top:8px"><button type="button" data-k="monthly" class="on">Every month</button><button type="button" data-k="once">Once on a date</button></div><div id="fxM"><label>Day of month</label><input name="mday" type="number" min="1" max="31" value="1"><div class="muted" style="font-size:12px">For 29/30/31 the last day of shorter months is used. Reminder pop-up 3 days and 1 day before.</div></div><div id="fxO" hidden><label>Date</label><input name="odate" type="date"></div></div>`}
  <label>Note <span class="muted">(optional)</span></label><textarea name="description" maxlength="1000">${esc(edit&&t.description!=='Daily routine'?t.description:'')}</textarea>
  <div id="tErr" class="err" hidden></div><button type="submit" class="big go">${edit?'Save changes':'Add task'}</button></form>`);
- const f=$('#tf');let when='today';document.querySelectorAll('#whenSeg button').forEach(b=>b.onclick=()=>{when=b.dataset.w;document.querySelectorAll('#whenSeg button').forEach(x=>x.classList.toggle('on',x===b));});setTimeout(()=>f.title.focus(),50);
+ const f=$('#tf');let when='today';let fk='monthly';document.querySelectorAll('#fxSeg button').forEach(b=>b.onclick=()=>{fk=b.dataset.k;document.querySelectorAll('#fxSeg button').forEach(x=>x.classList.toggle('on',x===b));$('#fxM').hidden=fk!=='monthly';$('#fxO').hidden=fk!=='once';});document.querySelectorAll('#whenSeg button').forEach(b=>b.onclick=()=>{when=b.dataset.w;if($('#fxBox'))$('#fxBox').hidden=when!=='fixed';document.querySelectorAll('#whenSeg button').forEach(x=>x.classList.toggle('on',x===b));});setTimeout(()=>f.title.focus(),50);
  f.onsubmit=e=>{e.preventDefault();const title=f.title.value.trim().replace(/\s+/g,' ');if(title.length<2){$('#tErr').textContent='Enter task name';$('#tErr').hidden=false;return;}const desc=f.description.value.trim();closeSheet();
   if(edit){const old={title:t.title,description:t.description};Object.assign(t,{title,description:desc});render();queueSave('edit · '+title,'drSaveTask',{id:t.id,title,description:desc},res=>{if(res.task)Object.assign(t,res.task);},()=>{Object.assign(t,old);render();});return;}
   if(when==='daily'){addRoutine(title);return;}
+  if(when==='fixed'){const md=Math.round(Number(f.mday.value)),od=f.odate.value;if(fk==='monthly'&&!(md>=1&&md<=31)){toast('Day must be 1 to 31');return;}if(fk==='once'&&!od){toast('Choose the date');return;}addFixed(title,desc,fk,md,od);return;}
   const tmp={id:'tmp-'+Date.now(),title,description:desc,status:'Pending',own:true,tmp:true};S.data.tasks.push(tmp);render();
   queueSave('add · '+title,'drSaveTask',{date:S.day,title,description:desc},res=>{const L=S.data.tasks;const k=L.indexOf(tmp);if(k>=0&&res.task)L[k]=res.task;},()=>{S.data.tasks=S.data.tasks.filter(x=>x!==tmp);render();});};}
 function addRoutine(title){const d=S.data;if((d.routines||[]).some(r=>r.title.toLowerCase()===title.toLowerCase())){toast('Already in your daily list');return;}
