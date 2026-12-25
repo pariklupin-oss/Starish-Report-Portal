@@ -1360,7 +1360,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
   @media(max-width:760px){#pva .pbar label{flex:1 1 40%}#pva .pbar button{flex:1 1 100%}}
   `
   const iso=d=>d.toISOString().slice(0,10)
-  pva.innerHTML='<div class="pbar"><label>Dispatch day from<input type="date" id="pvaFrom"></label><label>To<input type="date" id="pvaTo"></label><button id="pvaGo">Show report</button><button id="pvaPrint" type="button">Print / PDF</button></div><div class="mut" style="font-size:12px;margin:4px 0">Dispatch day = plan saved the evening before (5–6 pm), covering that night and the next day. V.V.G and freight/unloading lines are excluded.</div><div class="chips" id="pvaChips"></div><div id="pvaList" class="mut">Choose dates and tap Show report.</div>'
+  pva.innerHTML='<div class="pbar"><label>Dispatch day from<input type="date" id="pvaFrom"></label><label>To<input type="date" id="pvaTo"></label><button id="pvaGo">Show report</button><button id="pvaPrint" type="button">Print / PDF</button></div><div class="mut" style="font-size:12px;margin:4px 0">Dispatch day = plan saved the evening before (5–6 pm): invoices from 5 pm that evening to 5 pm next day. V.V.G and freight/unloading lines are excluded.<span id="pvaTime"></span></div><div class="chips" id="pvaChips"></div><div id="pvaList" class="mut">Choose dates and tap Show report.</div>'
   let rows=[],filt=''
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
   const fmt=n=>Number(n||0).toLocaleString('en-IN')
@@ -1394,7 +1394,8 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
   pva.querySelector('#pvaGo').onclick=async()=>{
    const f=pva.querySelector('#pvaFrom').value,t=pva.querySelector('#pvaTo').value;if(!f||!t)return
    const L=pva.querySelector('#pvaList');L.textContent='Loading…'
-   try{const r=await sql('dsp_plan_vs_actual_items',{p_from:f<=t?f:t,p_to:f<=t?t:f});rows=[...(r?.rows||[]),...(r?.unplanned||[])];filt='';drawPva()}catch(e){L.textContent='Could not load report: '+e.message}
+   try{const a1=f<=t?f:t,b1=f<=t?t:f,sh=(d,n)=>new Date(Date.parse(d)+n*864e5).toISOString().slice(0,10);let times={};try{const K='sb_publishable_7YQroJfwJ2ViFTjOkXQKBQ_Cxid8PEy',x=await fetch('https://fxzsammdgsqkxvdbuxon.supabase.co/rest/v1/rpc/dispatch_invoice_times',{method:'POST',headers:{apikey:K,Authorization:'Bearer '+K,'Content-Type':'application/json'},body:JSON.stringify({p_from:sh(a1,-1),p_to:sh(b1,1)})});if(x.ok)times=await x.json()||{}}catch(_){}
+   const r=await sql('dsp_plan_vs_actual_items',{p_from:a1,p_to:b1,p_times:times});pva._tn=r&&r.invoices?('Invoice time known for '+r.timed+' of '+r.invoices+' invoices (from stage report); others use invoice date.'):'';rows=[...(r?.rows||[]),...(r?.unplanned||[])];filt='';const tn=pva.querySelector('#pvaTime');if(tn)tn.textContent=pva._tn?' '+pva._tn:'';drawPva()}catch(e){L.textContent='Could not load report: '+e.message}
   }
   pvaBtn.onclick=()=>{pva.hidden=!pva.hidden;pvaBtn.textContent=pva.hidden?'Plan vs Actual':'Close report'
    if(!pva.hidden){const d=$('day').value||iso(new Date());pva.querySelector('#pvaFrom').value=pva.querySelector('#pvaFrom').value||d;pva.querySelector('#pvaTo').value=pva.querySelector('#pvaTo').value||d;pva.querySelector('#pvaGo').onclick()}}
