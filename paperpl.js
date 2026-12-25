@@ -39,7 +39,7 @@ function mergeBox(wo){const jl=(S.data?.jobs||[]).find(x=>x.wo===wo)||{},cur=jl.
  const dd=x=>Math.abs((new Date(x.d)-new Date(jl.d))/864e5);
  const opts=(S.data?.jobs||[]).filter(x=>x.wo!==wo&&x.status!=='NOT RUN'&&dd(x)<=1).sort((a,b)=>dd(a)-dd(b)||String(a.wo).localeCompare(b.wo));
  const sel=m.wo===wo&&m.main!=null?m.main:cur;
- const now=cur==='-'?'Kept separate (by you)':cur?'Merged into '+sw(cur)+' (by you)':jl.main?'Auto: merged into '+sw(jl.main):(jl.sh_to||[]).length?'Auto: some plies on '+jl.sh_to.map(sw).join(', '):'Auto: not merged';
+ const now=cur==='-'?'Kept separate (by you)':cur&&jl.main!==cur&&(jl.merged||[]).includes(cur)?'Merged with '+sw(cur)+' (by you). This job is the main one because the paper is booked here':cur&&jl.main&&jl.main!==cur?'Merged into '+sw(jl.main)+' (you chose '+sw(cur)+', its paper is on '+sw(jl.main)+')':cur&&!jl.main?'You chose '+sw(cur)+', but not added yet: no paper in ERP on '+sw(cur):cur?'Merged into '+sw(cur)+' (by you)':jl.main&&(((S.data?.jobs||[]).find(x=>x.wo===jl.main)||{}).man===wo)?'Merged into '+sw(jl.main)+' (by you, saved on '+sw(jl.main)+')':jl.main?'Auto: merged into '+sw(jl.main):(jl.sh_to||[]).length?'Auto: some plies on '+jl.sh_to.map(sw).join(', '):'Auto: not merged';
  return `<div class="pl-mbox"><b>Job merge</b> <small>Now: ${esc(now)}</small>
  <div class="pl-mrow"><select id="plMMain"><option value=""${sel===''?' selected':''}>Auto (system decides)</option><option value="-"${sel==='-'?' selected':''}>Keep separate (no merge)</option>
  ${opts.map(x=>`<option value="${esc(x.wo)}"${sel===x.wo?' selected':''}>Merge into ${esc(sw(x.wo))} · ${esc(String(x.customer||'').slice(0,28))} · ${esc(x.shift||'')} ${esc(dmy(x.d))}</option>`).join('')}</select>
