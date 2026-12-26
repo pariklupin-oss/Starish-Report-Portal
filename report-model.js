@@ -139,7 +139,7 @@ export function summary(type, entries, changeover = '2026-09-10') {
         const days = [...new Set(rows.map(r => r.date))];
         const meters = [...new Set(rows.map(r => (r.fields['Meter Name'] || '').toUpperCase()))].sort((a,b)=>(METERS.includes(a)?METERS.indexOf(a):999)-(METERS.includes(b)?METERS.indexOf(b):999));
         for (const meter of meters) {
-            let value = 0, missing = 0;
+            let value = 0, missing = 0, idle = 0; const plantMeter = ['PRINTING', 'BOARDLINE', 'GLUE', 'BOILER'].includes(meter);
             for (const day of days) {
                 const raw = (m) => { const rr = rows.filter(r => r.date === day && (r.fields['Meter Name'] || '').toUpperCase() === m); if (!rr.length)
                     return null; const vals = rr.map(r => Number(derived(r)['Consumption (litres)'])); return vals.every(v => Number.isFinite(v) && v >= 0) ? vals.reduce((a, b) => a + b, 0) : null; };
@@ -147,12 +147,15 @@ export function summary(type, entries, changeover = '2026-09-10') {
                 const area = current === null || downstream === null || current < downstream ? null : current - downstream;
                 if (area === null)
                     missing++;
-                else
+                else {
                     value += area;
+                    // Plant closed (Sunday / holiday): do not pull the daily average down.
+                    if (plantMeter && area <= 50) idle++;
+                }
             }
             add(meter + ' area (litres)', missing===days.length?'Not available':missing ? fmt(value) + '; ' + missing + ' days unavailable' : fmt(value));
-            const validDays = days.length - missing;
-            add(meter + ' average (litres/day)', validDays ? fmt(value / validDays, 2) + ' (' + validDays + ' valid days)' : 'Unavailable');
+            const validDays = Math.max(days.length - missing - idle, 0);
+            add(meter + ' average (litres/day)', validDays ? fmt(value / validDays, 2) + ' (' + validDays + ' valid days)' : idle ? '0 (0 valid days)' : 'Unavailable');
         }
     }
     else if (type.includes('Timesheet')) {
