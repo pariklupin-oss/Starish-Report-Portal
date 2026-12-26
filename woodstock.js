@@ -2,7 +2,7 @@
    Received  = Wood Receipt entries (Gross - Tare, kanta).  Consumption = Boiler report "Fuel Consumption (kg)" (Day + Night).
    Stock points (physical count / estimate) are kept in Supabase wood_stock_anchor; days before the first point are worked back from it. */
 const URL_='https://axgyeppfrcmhwrpxztvv.supabase.co/rest/v1/rpc/',KEY_='sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT';
-const START='2026-12-08'; // Wood Receipt entries start on this day
+const START='2026-09-01'; // earliest selectable day: Boiler reports in the portal start here
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=v=>{const t=String(v??'').replace(/,/g,'').trim();if(!t)return null;const n=Number(t);return Number.isFinite(n)?n:null;};
 const kg=v=>Math.round(Number(v)||0).toLocaleString('en-IN');
@@ -12,7 +12,7 @@ const addDay=(s,n)=>{const d=new Date(s+'T00:00:00');d.setDate(d.getDate()+n);re
 const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 async function rpc(fn,body){const r=await fetch(URL_+fn,{method:'POST',headers:{apikey:KEY_,Authorization:'Bearer '+KEY_,'Content-Type':'application/json'},body:JSON.stringify(body||{})});const t=await r.text();let j=null;try{j=t?JSON.parse(t):null}catch{}if(!r.ok)throw Error((j&&(j.message||j.hint))||('Server error '+r.status));return j;}
 
-const S={root:null,api:null,canSet:false,from:START,to:'',busy:false,err:'',days:[],anchors:[],pendingTare:0,noFuel:[]};
+const S={root:null,api:null,canSet:false,from:'',to:'',firstRec:'',busy:false,err:'',days:[],anchors:[],pendingTare:0,noFuel:[]};
 const live=r=>r&&r.date&&!r.portalDeleted&&r.active!==false&&!/deleted|removed/i.test(String(r.status||r.reviewStatus||''));
 
 function build(boiler,wood,anchors,end){
@@ -38,9 +38,11 @@ function build(boiler,wood,anchors,end){
  return days;}
 
 function draw(){const el=S.root;if(!el)return;
+ if(!S.from&&S.firstRec)S.from=S.firstRec; // open on the first Wood Receipt day
  const L=S.days.filter(x=>x.d>=S.from&&x.d<=S.to),T=L.reduce((a,x)=>({rec:a.rec+x.rec,trips:a.trips+x.trips,cons:a.cons+(x.cons||0)}),{rec:0,trips:0,cons:0});
  const fuelDays=S.days.filter(x=>x.hasFuel).slice(-7),avg=fuelDays.length?fuelDays.reduce((a,x)=>a+x.cons,0)/fuelDays.length:0;
  const lastC=S.days.length?S.days[S.days.length-1].close:null,miss=L.filter(x=>!x.hasFuel&&x.d<iso(new Date())&&new Date(x.d+'T00:00:00').getDay()!==0).length;
+ const early=!!S.firstRec&&L.length>0&&L[0].d<S.firstRec;
  const k=(v,l,c)=>`<div class="kpi"${c?` style="border-top-color:${c}"`:''}><b>${v}</b><small>${l}</small></div>`;
  el.innerHTML=`<style>
  .wss .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:8px 0}.wss .bar label{display:flex;flex-direction:column;font-size:12px;color:#607d8b}
@@ -58,13 +60,14 @@ function draw(){const el=S.root;if(!el)return;
  <div class="kpis">${k(lastC===null?'—':kg(lastC)+' kg','Stock now (closing)')}${k(avg?kg(avg)+' kg':'—','Avg use / day (last 7 entries)')}${k(avg&&lastC!==null?(lastC/avg).toFixed(1)+' days':'—','Stock will last',lastC!==null&&avg&&lastC/avg<3?'#c62828':'')}${k(kg(T.rec)+' kg','Received ('+T.trips+' trips)')}${k(kg(T.cons)+' kg','Consumed')}</div>
  ${S.pendingTare?`<p class="warn">⚠ ${S.pendingTare} Wood Receipt trip(s) have no Tare weight yet — not counted in Received until Tare is added (use Correct in Wood Receipt).</p>`:''}
  ${miss?`<p class="muted">${miss} weekday(s) without a Boiler entry — taken as boiler off (holiday). If the boiler ran on any of these days, add its Boiler report.</p>`:''}
+ ${early?`<p class="warn">⚠ No Wood Receipt is entered before ${dmy(S.firstRec)}. For those days Opening / Closing is only consumption added back, so it shows more than the real stock. Enter the older slips in Wood Receipt and it corrects itself.</p>`:''}
  <div class="table-wrap"><table><thead><tr><th>Date</th><th>Day</th><th class="n">Opening (kg)</th><th class="n">Received (kg)</th><th class="n">Trips</th><th class="n">Consumption (kg)</th><th class="n">Closing (kg)</th><th>Note</th></tr></thead><tbody>
  ${L.map(x=>{const wd=new Date(x.d+'T00:00:00').getDay();return `<tr class="${x.anchor?'anc':wd===0?'sun':''}"><td>${dmy(x.d)}</td><td>${DAYS[wd]}</td><td class="n">${x.open===null?'—':kg(x.open)}</td><td class="n">${x.rec?kg(x.rec):'–'}</td><td class="n">${x.trips||''}</td><td class="n">${x.hasFuel?kg(x.cons):'<span class="muted">'+(wd===0?'Boiler off (Sunday)':x.d>=iso(new Date())?'entry pending':'Boiler off / holiday')+'</span>'}</td><td class="n ${x.close<0?'neg':''}">${x.close===null?'—':kg(x.close)}</td><td class="muted">${x.anchor?'Stock point: '+kg(x.anchor.opening_kg)+' kg'+(x.anchor.note?' — '+esc(x.anchor.note):'')+(x.adj?` (difference ${x.adj>0?'+':''}${kg(x.adj)} kg)`:''):''}</td></tr>`;}).join('')}
  </tbody><tfoot><tr><td colspan="2">Total (${L.length} days)</td><td class="n">${L.length&&L[0].open!==null?kg(L[0].open):''}</td><td class="n">${kg(T.rec)}</td><td class="n">${T.trips}</td><td class="n">${kg(T.cons)}</td><td class="n">${L.length&&L[L.length-1].close!==null?kg(L[L.length-1].close):''}</td><td></td></tr></tfoot></table></div>
  ${!S.anchors.length&&!S.busy?'<p class="warn">No stock point set yet — Opening/Closing cannot be worked out.</p>':''}
  </div></div>`;
  const $=s=>el.querySelector(s);
- $('#wGo').onclick=()=>{S.from=$('#wF').value||START;S.to=$('#wT').value||S.to;if(S.from<START)S.from=START;draw();};
+ $('#wGo').onclick=()=>{S.from=$('#wF').value||S.firstRec||START;S.to=$('#wT').value||S.to;if(S.from<START)S.from=START;draw();};
  $('#wCsv').onclick=()=>csv(L);$('#wPdf').onclick=()=>pdf(L,T);
  if($('#wSet'))$('#wSet').onclick=setStock;}
 
@@ -90,7 +93,8 @@ function pdf(L,T){if(!L.length){alert('Nothing to print.');return;}
 async function load(){S.busy=true;S.err='';draw();
  try{const end=iso(new Date()),q=type=>S.api('exportReports',{from:START,to:end,type,shift:'All',review:'All statuses',includeHistory:false});
   const [b,w,a]=await Promise.all([q('Boiler'),q('Wood Receipt'),rpc('wood_anchor_list',{})]);
-  S.anchors=a||[];S.days=build((b&&b.reports)||[],(w&&w.reports)||[],S.anchors,end);}
+  S.anchors=a||[];S.firstRec=((w&&w.reports)||[]).filter(live).map(r=>r.date).filter(d=>d>=START&&d<=end).sort()[0]||'';
+  S.days=build((b&&b.reports)||[],(w&&w.reports)||[],S.anchors,end);}
  catch(e){S.err='Could not load: '+e.message;}
  S.busy=false;draw();}
 
