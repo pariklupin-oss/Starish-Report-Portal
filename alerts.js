@@ -14,7 +14,7 @@ const AREAS=['MAIN','PRINTING','BOARDLINE','GLUE','CANTEEN','LABOUR','BOILER'];
 export const LIMIT_DEFS=[
  ['B_WATER','Boiler','Boiler water','litres/day'],['B_FUEL','Boiler','Boiler fuel (wood)','kg/day'],['B_STEAM','Boiler','Boiler steam','kg/day'],
  ...AREAS.map(a=>['WM_'+a,'Water Meter',a+' area water','litres/day']),
- ['WM_PRINTING_CC','Water Meter','PRINTING water per colour change','litres/change'],['WM_MAIN_TOL','Water Meter','MAIN vs sub-meters difference allowed (±)','litres'],['WM_GLUE_BATCH','Water Meter','GLUE water per glue batch','litres/batch'],
+ ['WM_PRINTING_CC','Water Meter','PRINTING water per colour change','litres/change'],['WM_MAIN_TOL','Water Meter','MAIN vs sub-meters difference allowed (±)','litres'],['WM_GLUE_BATCH','Water Meter','GLUE water per glue batch','litres/batch'],['WM_BOARDLINE_SAT','Water Meter','BOARDLINE water on Saturday (weekly cleaning)','litres/day'],
  ['GLUE_KGTON','Glue Consumption','Glue consumption','kg/ton'],['GLUE_STARCH','Glue Consumption','Starch issued','kg/day']];
 
 const A={limits:{},orange:10,red:25,loaded:false,onChange:null,summary:null,isAdmin:()=>false,changeover:()=>undefined};
@@ -25,6 +25,13 @@ export function initAlerts(o){Object.assign(A,o);loadLimits();}
 
 const lead=s=>{const m=String(s??'').replace(/,/g,'').match(/-?\d+(?:\.\d+)?/);return m?Number(m[0]):NaN;};
 const n=v=>v===''||v===null||v===undefined?NaN:Number(v);
+// 26-12-2026: Boardline is washed every Saturday, so Saturday has its own standard.
+const isSat=d=>/^\d{4}-\d{2}-\d{2}$/.test(d||'')&&new Date(d+'T00:00:00Z').getUTCDay()===6;
+// Standard for the average of the selected dates: weekday and Saturday standards mixed by the running days (closed days, 50 L or less, not counted).
+function boardlineStd(entries){const wk=Number(A.limits.WM_BOARDLINE?.std),sat=Number(A.limits.WM_BOARDLINE_SAT?.std);if(!(wk>0&&sat>0))return null;const use={};
+ for(const r of entries){if(r.type!=='Water Meter'||r.portalDeleted||r.active===false)continue;const m=String(r.fields?.['Meter Name']||'').toUpperCase(),s=m==='BOARDLINE'?1:m==='PRINTING'?-1:0;if(!s)continue;const v=(n(r.fields['Closing Reading'])-n(r.fields['Opening Reading']))*10*s,d=use[r.date]=use[r.date]||{v:0,b:0,p:0};d.v+=v;d[s>0?'b':'p']++;}
+ const days=Object.keys(use).filter(d=>use[d].b&&use[d].p&&use[d].v>50),s=days.filter(isSat).length,w=days.length-s;if(!s)return null;
+ return {exp:(s*sat+w*wk)/days.length,note:w?w+' day'+(w===1?'':'s')+' x '+fmt(wk)+' + '+s+' Saturday'+(s===1?'':'s')+' x '+fmt(sat):'Saturday cleaning'};}
 // Per-day (or ratio) actual values for each limit key, from the reports in the selected dates.
 function actuals(type,entries){const out={};
  if(type==='Boiler'){const days={};
@@ -38,6 +45,7 @@ function actuals(type,entries){const out={};
   const perCC=Number(A.limits.WM_PRINTING_CC?.std),perB=Number(A.limits.WM_GLUE_BATCH?.std);
   if(out.WM_PRINTING&&perCC>0){const pr=entries.filter(r=>r.type==='Printing Production'&&r.active!==false&&!r.portalDeleted);const cc=pr.reduce((t,r)=>t+(Number.isFinite(n(r.fields?.['Colour Changes']))?n(r.fields['Colour Changes']):0),0),dd=new Set(pr.map(r=>r.date)).size;
    if(cc>0&&dd>0){out.WM_PRINTING.exp=cc*perCC/dd;out.WM_PRINTING.note=fmt(cc)+' colour change'+(cc===1?'':'s')+' x '+fmt(perCC)+' L'+(dd>1?' / '+dd+' days':'');}}
+  if(out.WM_BOARDLINE){const b=boardlineStd(entries);if(b)Object.assign(out.WM_BOARDLINE,b);}
   if(out.WM_GLUE&&perB>0){try{const ms=A.summary('Glue Consumption',entries,A.changeover());const b=lead(ms.find(m=>m.label==='Batches')?.value),td=lead(String(ms.find(m=>m.label==='Matched days')?.value||'').split('/')[1]);
    if(b>0&&td>0){out.WM_GLUE.exp=b*perB/td;out.WM_GLUE.note=fmt(b,2)+' batch'+(b===1?'':'es')+' x '+fmt(perB)+' L'+(td>1?' / '+td+' days':'');}}catch{}}}
  else if(type==='Glue Consumption'&&A.summary){const ms=A.summary('Glue Consumption',entries,A.changeover());const g=ms.find(m=>m.label==='Glue consumption'),s=ms.find(m=>m.label==='Starch issued'),md=ms.find(m=>m.label==='Matched days');
@@ -68,6 +76,7 @@ export function waterCellLevel(area,date,value,entries){const key='WM_'+area;if(
  const day=(entries||[]).filter(r=>r.date===date&&r.active!==false&&!r.portalDeleted);
  const perCC=Number(A.limits.WM_PRINTING_CC?.std),perB=Number(A.limits.WM_GLUE_BATCH?.std);
  if(area==='PRINTING'&&perCC>0){const cc=day.filter(r=>r.type==='Printing Production').reduce((t,r)=>t+(Number.isFinite(n(r.fields?.['Colour Changes']))?n(r.fields['Colour Changes']):0),0);if(cc>0){std=cc*perCC;note=fmt(cc)+' colour change'+(cc===1?'':'s')+' x '+fmt(perCC)+' L';}}
+ if(area==='BOARDLINE'&&isSat(date)&&Number(A.limits.WM_BOARDLINE_SAT?.std)>0){std=Number(A.limits.WM_BOARDLINE_SAT.std);note='Saturday cleaning';}
  if(area==='GLUE'&&perB>0&&A.summary){try{const ms=A.summary('Glue Consumption',day,A.changeover());const b=lead(ms.find(m=>m.label==='Batches')?.value);if(b>0){std=b*perB;note=fmt(b,2)+' batch'+(b===1?'':'es')+' x '+fmt(perB)+' L';}}catch{}}
  if(!(std>0))return null;const pct=(value-std)/std*100;return {lvl:pct>=A.red?'red':pct>=A.orange?'orange':'ok',pct,std,note};}
 export function decorateWaterTable(root,entries){if(!root)return;

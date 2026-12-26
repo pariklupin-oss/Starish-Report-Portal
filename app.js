@@ -5,7 +5,7 @@ import {analysisMetrics,monthlyAnalysis,dateAnalysis,metricMethod} from './analy
 import {buildReportTable} from './report-table.js?v=122';
 import {STAGES,STAGE_LABEL,pendingByStage} from './pending-stage.js?v=1';
 import {mountJobStatus} from './jobstatus.js?v=12';
-import {initAlerts,alertsFor,worst,cardAlertLines,reportAlertPanel,openLimitsEditor,ALERT_CSS,decorateReportTables,pdfCellLevel} from './alerts.js?v=6';
+import {initAlerts,alertsFor,worst,cardAlertLines,reportAlertPanel,openLimitsEditor,ALERT_CSS,decorateReportTables,pdfCellLevel} from './alerts.js?v=7';
 import {REPORT_NAMES,fieldNames,inputType,MATERIALS,METERS,DEPARTMENTS,derived,summary,glueDays,glueKpis,WOOD_STEAM_PER_KG} from './report-model.js?v=152';
 import {waterByUseDay,waterExtraDate} from './water-day.js?v=1';
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
