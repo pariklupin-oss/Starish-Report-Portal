@@ -132,3 +132,56 @@ export function mountBomMc(el,opt){
  }
  load();
 }
+
+/* ---------- 4) Total BOM (26-12-2026) — all active ERP BOMs, refreshed by the Admin PC every 2 hours ---------- */
+export function mountBomTotal(el){
+ const S={d:null,q:'',cust:'',busy:false,err:'',lim:300};
+ const load=async()=>{S.busy=true;S.err='';draw();try{S.d=await rpc('bom_total');}catch(e){S.err=e.message;}S.busy=false;draw();};
+ function draw(){
+  const d=S.d||{rows:[],by_cust:[],by_ply:[]};const q=S.q.toLowerCase();
+  const L=(d.rows||[]).filter(r=>(!S.cust||(r[2]||'(no customer)')===S.cust)&&(!q||[r[1],r[2],r[3],r[11]].join(' ').toLowerCase().includes(q)));
+  const k=(v,l,c)=>`<div class="kpi"${c?` style="border-top-color:${c}"`:''}><b>${v??'—'}</b><small>${l}</small></div>`;
+  el.innerHTML=CSS+`<div class="bomr"><div class="card"><h2>Total BOM</h2>
+  <p class="muted">All active BOMs in ERP. The Admin PC reads the ERP BOM list every 2 hours (new BOMs are added, deactivated BOMs are removed). Last read: ${d.last_sync?new Date(d.last_sync).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—'}.</p>
+  <div class="kpis">${k(d.active,'Active BOMs in ERP')}${k(d.today,'Created today','#2e7d32')}${k(d.month,'Created this month','#2e7d32')}${k(d.inactive,'Deactivated (removed from ERP list)','#78909c')}${k((d.detail||0)+' / '+(d.active||0),'Creator & process read','#e65100')}</div>
+  <div class="bar"><button type="button" class="pri" id="tGo">${S.busy?'Loading…':'Refresh'}</button><label>Customer<select id="tC"><option value="">All customers</option>${(d.by_cust||[]).map(c=>`<option value="${esc(c.c)}" ${S.cust===c.c?'selected':''}>${esc(c.c)} (${c.n})</option>`).join('')}</select></label>
+  <label>Search<input id="tQ" value="${esc(S.q)}" placeholder="Item code / customer / name"></label><button type="button" class="secondary" id="tCsv">Download Excel (CSV)</button></div>
+  ${S.err?`<p style="color:#c62828">${esc(S.err)}</p>`:''}
+  <details><summary class="muted" style="cursor:pointer">Customer-wise and ply-wise count</summary><div style="display:flex;gap:16px;flex-wrap:wrap;margin:8px 0">
+  <table style="width:auto"><thead><tr><th>Customer</th><th class="n">BOMs</th></tr></thead><tbody>${(d.by_cust||[]).map(c=>`<tr><td>${esc(c.c)}</td><td class="n">${c.n}</td></tr>`).join('')}</tbody></table>
+  <table style="width:auto"><thead><tr><th>Ply</th><th class="n">BOMs</th></tr></thead><tbody>${(d.by_ply||[]).map(c=>`<tr><td>${esc(c.c)}</td><td class="n">${c.n}</td></tr>`).join('')}</tbody></table></div></details>
+  <p class="muted">${L.length} BOM${L.length>S.lim?' — showing first '+S.lim+' (search or pick a customer, or download Excel for all)':''}</p>
+  <div class="table-wrap"><table><thead><tr><th>#</th><th>Item Code</th><th>Customer</th><th>Item Description</th><th>Size (L×W×H)</th><th>Box</th><th>Ply</th><th>Printing</th><th>Created on</th><th>Created by</th></tr></thead><tbody>
+  ${L.slice(0,S.lim).map((r,i)=>`<tr><td>${i+1}</td><td><a class="code" href="${ERP+r[0]}" target="_blank" rel="noopener">${esc(r[1])}</a></td><td>${esc(r[2])}</td><td>${esc(r[3])}</td><td style="white-space:nowrap">${esc([r[4],r[5],r[6]].filter(Boolean).join(' × '))}</td><td>${esc(r[7])}</td><td>${esc(r[8])}</td><td>${esc(r[9])}</td><td style="white-space:nowrap">${dt(r[10])}</td><td>${esc(r[11])}</td></tr>`).join('')||`<tr><td colspan="10" class="muted">${S.busy?'Loading…':'No BOM.'}</td></tr>`}
+  </tbody></table></div></div></div>`;
+  const $=s=>el.querySelector(s);
+  $('#tGo').onclick=load;$('#tC').onchange=e=>{S.cust=e.target.value;draw();};
+  $('#tQ').oninput=e=>{S.q=e.target.value;const p=e.target.selectionStart;draw();const n=el.querySelector('#tQ');n.focus();n.setSelectionRange(p,p);};
+  $('#tCsv').onclick=()=>csv('Total_BOM.csv',['Item Code','Customer','Item Description','Length','Width','Height','Box Type','Ply','Printing','Created on','Created by'],L.map(r=>[r[1],r[2],r[3],r[4],r[5],r[6],r[7],r[8],r[9],dt(r[10]),r[11]]));
+ }
+ load();
+}
+
+/* ---------- 5) Duplicate BOM (26-12-2026) — same customer + same size + ply + box type + printing ---------- */
+export function mountBomDup(el){
+ const S={g:[],q:'',busy:false,err:''};
+ const load=async()=>{S.busy=true;S.err='';draw();try{S.g=await rpc('bom_duplicates')||[];}catch(e){S.err=e.message;}S.busy=false;draw();};
+ function draw(){
+  const q=S.q.toLowerCase();const L=S.g.filter(g=>!q||JSON.stringify(g).toLowerCase().includes(q));
+  const extra=S.g.reduce((n,g)=>n+(g.items||[]).length-1,0);
+  el.innerHTML=CSS+`<div class="bomr"><div class="card"><h2>Duplicate BOM</h2>
+  <p class="muted">Active BOMs of the same customer with the same size (L × W × H), ply, box type and printing type. Check each group and keep one BOM; deactivate the extra ones in ERP if they are really the same box.</p>
+  <div class="kpis"><div class="kpi"><b>${S.g.length}</b><small>Duplicate groups</small></div><div class="kpi" style="border-top-color:#c62828"><b>${extra}</b><small>Extra BOMs (could be removed)</small></div></div>
+  <div class="bar"><button type="button" class="pri" id="dGo">${S.busy?'Loading…':'Refresh'}</button><label>Search<input id="dQ" value="${esc(S.q)}" placeholder="Item code / customer / size"></label><button type="button" class="secondary" id="dCsv">Download Excel (CSV)</button></div>
+  ${S.err?`<p style="color:#c62828">${esc(S.err)}</p>`:''}
+  <div class="table-wrap"><table><thead><tr><th>#</th><th>Customer</th><th>Size (L×W×H)</th><th>Ply / Box / Printing</th><th>BOMs in this group</th></tr></thead><tbody>
+  ${L.map((g,i)=>`<tr><td>${i+1}</td><td>${esc(g.cust)}</td><td style="white-space:nowrap"><b>${esc(g.size)}</b></td><td>${esc(g.ply)}<div class="muted">${esc(g.box)} · ${esc(g.print)}</div></td>
+  <td>${(g.items||[]).map(x=>`<div><a class="code" href="${ERP+x.id}" target="_blank" rel="noopener">${esc(x.code)}</a> ${esc(x.desc)}${x.part?' <span class="muted">('+esc(x.part)+')</span>':''}${x.ca?' <span class="muted">· '+dt(x.ca)+' '+esc(x.cb||'')+'</span>':''}</div>`).join('')}</td></tr>`).join('')||`<tr><td colspan="5" class="muted">${S.busy?'Loading…':'No duplicate BOM found.'}</td></tr>`}
+  </tbody></table></div></div></div>`;
+  const $=s=>el.querySelector(s);
+  $('#dGo').onclick=load;
+  $('#dQ').oninput=e=>{S.q=e.target.value;const p=e.target.selectionStart;draw();const n=el.querySelector('#dQ');n.focus();n.setSelectionRange(p,p);};
+  $('#dCsv').onclick=()=>{const rows=[];L.forEach((g,i)=>(g.items||[]).forEach(x=>rows.push([i+1,g.cust,g.size,g.ply,g.box,g.print,x.code,x.desc,x.part,dt(x.ca),x.cb])));csv('Duplicate_BOM.csv',['Group','Customer','Size','Ply','Box Type','Printing','Item Code','Item Description','Part Code','Created on','Created by'],rows);};
+ }
+ load();
+}
