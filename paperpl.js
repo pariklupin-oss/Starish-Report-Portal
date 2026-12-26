@@ -185,7 +185,7 @@ function easyHtml(){const d=S.data,s=d.summary||{},v=num(s.act_kg)-num(s.exp_kg)
  const js=(d.jobs||[]).filter(j=>j.status!=='MERGED'&&(S.sh==='all'||j.shift===S.sh)&&match(j,q));
  const ord={'CHECK DATA':0,'HIGH WASTE':1,'WATCH':2,'NO ERP PAPER':3,'NO BOM':4,'GOOD':5};js.sort((a,b)=>(ord[a.status]??6)-(ord[b.status]??6)||num(b.var_kg)-num(a.var_kg));
  const pend=(d.jobs||[]).filter(j=>['NO ERP PAPER','NO BOM'].includes(j.status)).length;
- const lb=`<div class="e-lang">${T('भाषा','Language')}: <button type="button" data-pllang="hi" class="${lang()==='hi'?'on':''}">हिंदी</button><button type="button" data-pllang="en" class="${lang()==='en'?'on':''}">English</button></div>`;
+ const lb=`<div class="e-lang">${T('भाषा','Language')}: <button type="button" data-pllang="hi" class="${lang()==='hi'?'on':''}">Hindi</button><button type="button" data-pllang="en" class="${lang()==='en'?'on':''}">English</button></div>`;
  const tiles=`<div class="e-tiles"><div><small>${T('लगना था (BOM)','Should use (BOM)')}</small><b>${ton(s.exp_kg)} t</b></div><div><small>${T('लगा (ERP)','Used (ERP)')}</small><b>${ton(s.act_kg)} t</b></div><div class="${v>0?'e-red':'e-grn'}"><small>${v>0?T('ज़्यादा लगा','Extra used'):T('बचा','Saved')}</small><b>${v>0?'+':''}${ton(v)} t <span>(${pct(v,s.exp_kg)})</span></b></div></div>
  <p class="e-note">${T('सिर्फ उन jobs का जोड़ जिनका BOM और ERP paper दोनों हैं','Only jobs that have both BOM and ERP paper are added')} (${fmt(s.ok_wos)} / ${fmt(s.wos)} job).${pend?' <b class="e-redt">'+pend+' '+T('job की entry बाकी है, ये जोड़ में नहीं हैं','jobs have pending entries and are not added')+'.</b>':''}</p>`;
  const row=j=>{const [why,team]=easyWhy(j),[res,cls]=easyRes(j),kids=(j.merged||[]).map(sw),sh=[...(j.sh_from||[])].map(sw);
