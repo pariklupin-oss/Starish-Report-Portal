@@ -23,7 +23,7 @@ const CSS=`<style>
 @media print{.bomr .bar,.bomr .noprint{display:none!important}.bomr th{background:#ddd!important;color:#000!important}}
 </style>`;
 function csv(name,head,rows){const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const b=new Blob(['\ufeff'+[head,...rows].map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
-async function statusLine(){try{const s=await rpc('bom_info_status');return `Data from ERP: ${s.n} BOMs, last read ${dt(String(s.last_fetch||'').slice(0,16).replace('T',' '))}.`;}catch{return '';}}
+async function statusLine(){try{const s=await rpc('bom_info_status');return `Data from ERP: ${s.n} BOMs, last read ${s.last_fetch?new Date(s.last_fetch).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):''}.`;}catch{return '';}}
 
 /* ---------- 1) BOM Created ---------- */
 export function mountBomCreated(el){
@@ -87,6 +87,48 @@ export function mountBomCheck(el){
   el.querySelectorAll('[data-f]').forEach(k=>k.onclick=()=>{S.f=k.dataset.f;draw();});
   $('#cCsv').onclick=()=>csv('BOM_Process_Check.csv',['Item Code','Customer','Item Description','Problem','Details','Process route','Created by','Changed by'],L.map(r=>[r.code,r.cust,r.desc,(r.issues||[]).map(x=>x.t).join('; '),(r.issues||[]).map(x=>x.d).join('; '),(r.procs||[]).map(p=>p.i+'. '+p.p+' - '+(p.m||'')).join(' | '),r.cb,r.ub]));
   $('#cPdf').onclick=()=>window.print();
+ }
+ load();
+}
+
+/* ---------- 3) Print Machine Change (26-12-2026) ----------
+   Supervisor picks JF / SMARTTECH / NEW on 2 COLOR PRINTING entries in Production V3.
+   Here the manager approves the machine per item; the ERP console script then changes the BOM's printing machine. */
+const MCS=['JF MACHINE','SMARTTECH MACHINE','NEW MACHINE'];
+export function mountBomMc(el,opt){
+ const S={rows:[],f:'todo',q:'',sel:{},pick:{},busy:false,err:'',msg:''};const by=(opt&&opt.user)||'';
+ const stOf=r=>r.status||'new';
+ const load=async()=>{S.busy=true;S.err='';draw();try{S.rows=await rpc('bom_mc_list')||[];}catch(e){S.err=e.message;}S.busy=false;draw();};
+ const act=async(action)=>{const items=S.rows.filter(r=>S.sel[r.code]).map(r=>({code:r.code,machine:S.pick[r.code]||r.last}));if(!items.length){alert('Tick at least one item.');return;}
+  if(action==='approve'&&!confirm(items.length+' item(s): the BOM printing machine will be changed in ERP when the ERP script runs. Approve?'))return;
+  const pin=(prompt('Production Manager PIN:')||'').trim();if(!pin)return;
+  try{await rpc('bom_mc_set',{p_pin:pin,p_items:items,p_action:action,p_by:by});S.sel={};S.msg=items.length+' item(s) '+(action==='approve'?'approved':action==='reject'?'rejected':'reset')+'.';await load();}catch(e){alert(e.message);}};
+ function draw(){
+  const q=S.q.toLowerCase();const cnt={todo:0,approved:0,done:0,error:0,rejected:0};
+  S.rows.forEach(r=>{const s=stOf(r);if(s==='new')cnt.todo++;else if(cnt[s]!==undefined)cnt[s]++;});
+  const L=S.rows.filter(r=>{const s=stOf(r);if(S.f==='todo'&&s!=='new')return false;if(S.f!=='todo'&&S.f!=='all'&&s!==S.f)return false;return !q||[r.code,r.cust,r.name,r.last].join(' ').toLowerCase().includes(q);});
+  const tab=(k,l)=>`<div class="kpi click ${S.f===k?'on':''}" data-f="${k}"><b>${k==='all'?S.rows.length:cnt[k]}</b><small>${l}</small></div>`;
+  el.innerHTML=CSS+`<div class="bomr"><div class="card"><h2>Print Machine Change (BOM)</h2>
+  <p class="muted">Items printed on JF / SMARTTECH / NEW machine (chosen by the supervisor in the Production app). Tick items, check the machine, and Approve. Approved items are changed in the ERP BOM (2 COLOR PRINTING process) when the ERP script runs; new job cards then show that machine. Other processes are not changed.</p>
+  <div class="bar"><button type="button" class="pri" id="mGo">${S.busy?'Loading…':'Refresh'}</button><label>Search<input id="mQ" value="${esc(S.q)}" placeholder="Item code / customer"></label>
+  <button type="button" class="pri" id="mAp">✔ Approve selected</button><button type="button" class="secondary" id="mRj">✕ Reject selected</button><button type="button" class="secondary" id="mRs">↺ Reset selected</button></div>
+  ${S.err?`<p style="color:#c62828">${esc(S.err)}</p>`:''}${S.msg?`<p style="color:#2e7d32">${esc(S.msg)}</p>`:''}
+  <div class="kpis">${tab('todo','To approve')}${tab('approved','Approved – waiting for ERP')}${tab('done','Changed in ERP')}${tab('error','ERP error')}${tab('rejected','Rejected')}${tab('all','All')}</div>
+  <div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="mAll"></th><th>Item Code</th><th>Customer / Item</th><th>Runs (machine × times)</th><th>Last run</th><th>BOM machine now</th><th>Change BOM to</th><th>Status</th></tr></thead><tbody>
+  ${L.map(r=>{const s=stOf(r),cur=S.pick[r.code]||r.new||r.last;return `<tr><td>${s==='done'?'':`<input type="checkbox" data-s="${esc(r.code)}" ${S.sel[r.code]?'checked':''}>`}</td>
+  <td>${r.bom_id?`<a class="code" href="${ERP+r.bom_id}" target="_blank" rel="noopener">${esc(r.code)}</a>`:`<b>${esc(r.code)}</b>`}</td><td>${esc(r.cust)}<div class="muted">${esc(r.name)}</div></td>
+  <td>${Object.entries(r.cnt||{}).map(([m,n])=>esc(m.replace(' MACHINE',''))+' × '+n).join('<br>')}</td><td>${esc(r.last)}<div class="muted">${esc(r.date||'')} · WO ${esc(r.wo||'')}</div></td>
+  <td>${esc(r.bom_mc||'2 COLOR PRINTER AND SLOTTER')}</td>
+  <td>${s==='done'?esc(r.new):`<select data-m="${esc(r.code)}">${MCS.map(m=>`<option ${m===cur?'selected':''}>${m}</option>`).join('')}</select>`}</td>
+  <td>${s==='new'?'<span class="tag o">To approve</span>':s==='approved'?'<span class="tag o">Approved</span><div class="muted">'+esc(r.by||'')+'</div>':s==='done'?'<span class="tag" style="background:#e8f5e9;color:#2e7d32">Changed in ERP</span><div class="muted">'+dt(r.done_at)+'</div>':s==='error'?'<span class="tag">ERP error</span><div class="muted">'+esc(r.note||'')+'</div>':'<span class="tag">Rejected</span>'}${!r.bom_id&&s!=='done'?'<div class="muted">BOM id not known</div>':''}</td></tr>`;}).join('')||`<tr><td colspan="8" class="muted">${S.busy?'Loading…':'Nothing here yet. Items appear after supervisors pick the printing machine in Production entries.'}</td></tr>`}
+  </tbody></table></div></div></div>`;
+  const $=s=>el.querySelector(s);
+  $('#mGo').onclick=load;$('#mAp').onclick=()=>act('approve');$('#mRj').onclick=()=>act('reject');$('#mRs').onclick=()=>act('reset');
+  $('#mQ').oninput=e=>{S.q=e.target.value;const p=e.target.selectionStart;draw();const n=el.querySelector('#mQ');n.focus();n.setSelectionRange(p,p);};
+  el.querySelectorAll('[data-f]').forEach(k=>k.onclick=()=>{S.f=k.dataset.f;S.sel={};draw();});
+  el.querySelectorAll('[data-s]').forEach(c=>c.onchange=()=>{S.sel[c.dataset.s]=c.checked;});
+  el.querySelectorAll('[data-m]').forEach(c=>c.onchange=()=>{S.pick[c.dataset.m]=c.value;});
+  $('#mAll').onchange=e=>{L.forEach(r=>{if(stOf(r)!=='done')S.sel[r.code]=e.target.checked;});draw();};
  }
  load();
 }
