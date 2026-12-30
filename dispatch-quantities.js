@@ -259,6 +259,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  function validSplit(parts,n){
  return Array.isArray(parts)&&parts.length>0&&parts.every(p=>Array.isArray(p)&&Number.isSafeInteger(p[0])&&p[0]>0&&Number.isSafeInteger(p[1])&&p[1]>0)&&new Set(parts.map(p=>p[0])).size===parts.length&&parts.reduce((sum,p)=>sum+p[1],0)===n
  }
+ const sharedTxt=x=>{const d=plan.mark[x[5]];if(!d?.shared)return '';const q=d.parts.filter(p=>d.shared.includes(p[0])).reduce((t,p)=>t+p[1],0);return q+' total · shared '+d.shared.map(v=>'V'+v).join('+')}
  function partsOf(x){
  const d=plan.mark[x[5]]
  if(!d?.n)return []
@@ -761,7 +762,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  truck.items.push({code,name,qty})
  }
 
- group.meta[code]={customer,code,name,jc:jobCards(x),source:'dispatch-portal',parts,vehicleNumbers:(parts||[]).map(([v])=>plan.plates?.[groupKey(customer,v)]||'')}
+ group.meta[code]={customer,code,name,jc:jobCards(x),source:'dispatch-portal',parts,shared:plan.mark[x[5]]?.shared||undefined,vehicleNumbers:(parts||[]).map(([v])=>plan.plates?.[groupKey(customer,v)]||'')}
  }
  return out
  }
@@ -772,7 +773,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!g?.items||Array.isArray(g.items))throw Error('Unknown plan format')
  for(const [code,n] of Object.entries(g.items)){
  if(!Number.isSafeInteger(+n)||+n<=0)throw Error('Check SQL quantity')
- rows.push([customer,code,+n,g.meta?.[code]?.name||code,g.meta?.[code]?.jc||'',g.meta?.[code]?.parts||null,g.meta?.[code]?.vehicleNumbers||[]])
+ rows.push([customer,code,+n,g.meta?.[code]?.name||code,g.meta?.[code]?.jc||'',g.meta?.[code]?.parts||null,g.meta?.[code]?.vehicleNumbers||[],g.meta?.[code]?.shared||null])
  }
  }
  return rows.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))
@@ -792,13 +793,13 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  if(!silent&&(Object.keys(plan.mark).length||printRows().length)&&!confirm('Open '+list.length+' SQL items for '+date+' and replace this local draft, including local FG checks?')){msg.textContent='Local draft retained.';return}
  slot={};activeV=1
  const next={...plan,rows:[...plan.rows],plates:{},card:{},mark:{},printFlags:{},approved:''}
- for(const [customer,code,n,name,jc,parts,nums] of list){
+ for(const [customer,code,n,name,jc,parts,nums,sharedV] of list){
  if(parts&&!validSplit(parts,n))throw Error('Check saved vehicle split for '+code)
  const x=suggestions({jobs:[{customer,code,model:name}]})[0]
  if(next.mark[x[5]])throw Error('Duplicate item. Check customer names.')
  if(!next.rows.some(r=>r[5]===x[5]))next.rows.push(x)
  parts?.forEach(([v],i)=>{if(nums[i])next.plates[groupKey(customer,v)]=String(nums[i])})
- next.mark[x[5]]={n,parts,v:null,r:'',physical:'Not checked'}
+ next.mark[x[5]]={n,parts,v:null,r:'',physical:'Not checked'};if(Array.isArray(sharedV)&&sharedV.length===2)next.mark[x[5]].shared=sharedV
  if(jc&&jc!=='—')next.card[x[5]]=String(jc).replace(/ \(latest\)$/,'')
  }
  const before=plan;plan=next
@@ -880,7 +881,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  return splitLines(chosen,loads)
  }
  function splitLines(chosen,loads){
- return assigned(chosen,true).map(({x,v,key,qty})=>[...values(x).slice(0,3),qty,v?'V'+v+(plan.plates?.[key]?'\n'+plan.plates[key]:''):qty?'Pending':'—',v?(loads?.get(key)||'Check in Vehicle Planner'):qty?'Vehicle pending':'—'])
+ return assigned(chosen,true).map(({x,v,key,qty})=>[...values(x).slice(0,3),plan.mark[x[5]]?.shared?.includes(v)?sharedTxt(x)+' (load as needed)':qty,v?'V'+v+(plan.plates?.[key]?'\n'+plan.plates[key]:''):qty?'Pending':'—',v?(loads?.get(key)||'Check in Vehicle Planner'):qty?'Vehicle pending':'—'])
  }
  $('pdf').onclick=async()=>{
  const cols=verify?headers():['Customer Name','Item Name','Job Card No','Load Qty','Group / No.','Suggested Vehicle'],chosen=printRows()
@@ -1038,6 +1039,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  <form id="pickForm" class="bar pick"><label>3 · Item name / Job card / Code<input autocomplete="off" type="search" id="lookup" placeholder="Item, job card or code"></label>
  <select hidden id="choice"></select>
  <label>Load Qty<input id="amount" type="number" min="1" step="1" required></label>
+ <label>Vehicles<select id="also"><option value="">This vehicle only</option></select></label>
  <button id="put">Add item</button></form><div hidden class="matches" role="listbox" id="itemList"></div><div id="moreMatches"></div><div id="catalogStatus" role="status"></div><div id="detail"></div></div>`
  const trip=$('trip'),reg=$('reg'),party=$('party'),search=$('lookup'),choice=$('choice'),amount=$('amount')
  for(const v of [...new Set([...routes.keys(),activeV])].sort((a,b)=>a-b)){
@@ -1120,6 +1122,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  $('nextTrip').disabled=!loaded.length
  $('nextTrip').onclick=()=>{if(simple&&$('amount').value)return alert('Add or update the item first.');activeV=Math.max(...routes.keys())+1;slot={v:activeV};draw();$('reg').focus()}
+ {const al=$('also');[...routes.keys()].filter(v=>v!==activeV).sort((a,b)=>a-b).forEach(v=>al.add(new Option('+ V'+v+' (shared, qty not fixed)',v)));al.add(new Option('+ New vehicle (shared, qty not fixed)','new'))}
  $('unplaced').textContent=remaining.length?remaining.length+' items need assignment. Select their customer or open All items to review.':''
  $('lines').hidden=false;$('tripTitle').hidden=!customer;$('cargo').closest('table').hidden=!customer
  if(!customer)$('lookup').placeholder='Item, job card or code — customer fills itself'
@@ -1139,15 +1142,31 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  function commit(x,n,jc){
  const id=x[5],d=plan.mark[id]||{}
  if(d.n&&!validSplit(partsOf(x),d.n)&&d.n!==n&&!confirm('Replace unassigned qty '+d.n+' with '+n+'?'))return
- const parts=partsOf(x).filter(([v])=>v&&v!==activeV)
+ let parts=partsOf(x).filter(([v])=>v&&v!==activeV)
  if(n)parts.push([activeV,n])
+ let sh=d.shared&&d.shared.includes(activeV)?null:d.shared
+ if(d.shared&&d.shared.includes(activeV)&&!n){const o=d.shared.find(v=>v!==activeV),mine=partsOf(x).find(p=>p[0]===activeV)?.[1]||0;parts=parts.map(p=>p[0]===o?[o,p[1]+mine]:p)}
  const total=parts.reduce((s,p)=>s+p[1],0)
  if(total&&!plan.rows.some(r=>r[5]===id))plan.rows.push(x)
  if(total&&!d.n&&customerKey(x[0])===customerKey(customer))x[0]=customer
- if(total)plan.mark[id]={...d,n:total,parts,v:null,physical:'Not checked'}
+ if(total){plan.mark[id]={...d,n:total,parts,v:null,physical:'Not checked'};if(sh)plan.mark[id].shared=sh;else delete plan.mark[id].shared}
  else delete plan.mark[id]
  plan.card??={};if(jc)plan.card[id]=jc;if(!total)delete plan.card[id]
  plan.printFlags??={};plan.printFlags[id]=!!total
+ plan.plates??={};plan.plates[key]=reg.value.trim()
+ slot={v:activeV,customer,number:reg.value};plan.approved='';save();queuePlan();draw();$('lookup').focus()
+ }
+ function commitShared(x,n,jc,other){
+ if(n<2)return alert('Qty must be at least 2 to share between two vehicles.')
+ const id=x[5],d=plan.mark[id]||{}
+ const a=Math.ceil(n/2),parts=partsOf(x).filter(([v])=>v&&v!==activeV&&v!==other)
+ parts.push([activeV,a],[other,n-a])
+ const total=parts.reduce((t,p)=>t+p[1],0)
+ if(!plan.rows.some(r=>r[5]===id))plan.rows.push(x)
+ if(!d.n&&customerKey(x[0])===customerKey(customer))x[0]=customer
+ plan.mark[id]={...d,n:total,parts:parts.sort((p,q)=>p[0]-q[0]),shared:[activeV,other].sort((p,q)=>p-q),v:null,physical:'Not checked'}
+ plan.card??={};if(jc)plan.card[id]=jc
+ plan.printFlags??={};plan.printFlags[id]=true
  plan.plates??={};plan.plates[key]=reg.value.trim()
  slot={v:activeV,customer,number:reg.value};plan.approved='';save();queuePlan();draw();$('lookup').focus()
  }
@@ -1164,7 +1183,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const jc=String(jobCards(x)).split(' ')[0]
  row.insertCell().textContent=x[1]+' · '+x[2];row.insertCell().textContent=jc
  metrics(x,jc).forEach((val,i)=>{const cell=row.insertCell();cell.className=colDefs[i][0];cell.textContent=val})
- row.insertCell().textContent=part(x)
+ row.insertCell().textContent=sharedTxt(x)||part(x)
  const actions=row.insertCell(),edit=document.createElement('button'),remove=document.createElement('button')
  edit.textContent='Edit';remove.textContent='Remove'
  edit.onclick=()=>{search.value='';fill();choice.value=String(options.findIndex(o=>o.x===x));search.value=options[choice.value]?.label||'';preview();amount.select()}
@@ -1181,6 +1200,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const {x,jc}=o,old=part(x),parts=partsOf(x)
  amount.value=old||parts.find(p=>!p[0])?.[1]||''
  if(old)$('put').textContent='Update qty'
+ {const d=plan.mark[x[5]],al=$('also');if(d?.shared&&d.shared.includes(activeV)){const o=d.shared.find(v=>v!==activeV);amount.value=d.parts.filter(p=>d.shared.includes(p[0])).reduce((t,p)=>t+p[1],0);if(![...al.options].some(op=>op.value===String(o)))al.add(new Option('+ V'+o+' (shared, qty not fixed)',o));al.value=String(o)}else al.value=''}
  metrics(x,jc).forEach((val,i)=>{const span=document.createElement('span');span.className=colDefs[i][0];span.textContent=colDefs[i][1]+' '+val+'   ·   ';info.append(span)})
  info.append(parts.map(([v,q])=>(v?'V'+v:'Unassigned')+' × '+q).join(' / '))
  syncTruck()
@@ -1250,7 +1270,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
    slot={v:activeV,customer:o.x[0],number:reg.value,external:fleetPick.value==='other'};draw();return
   }
   preview();amount.focus()})
- $('pickForm').onsubmit=e=>{e.preventDefault();const o=options[choice.value];if(!o){search.focus();return}if(o&&Number.isSafeInteger(+amount.value)&&+amount.value>0)commit(o.x,+amount.value,o.jc==='—'?'':o.jc)}
+ $('pickForm').onsubmit=e=>{e.preventDefault();const o=options[choice.value];if(!o){search.focus();return}if(o&&Number.isSafeInteger(+amount.value)&&+amount.value>0){const al=$('also').value;if(al){const other=al==='new'?Math.max(activeV,...routes.keys())+1:+al;commitShared(o.x,+amount.value,o.jc==='—'?'':o.jc,other)}else{const d=plan.mark[o.x[5]];if(d?.shared&&d.shared.includes(activeV)){const r=d.shared.find(v=>v!==activeV);if(!confirm('Load all '+amount.value+' in V'+activeV+' only and remove it from V'+r+'?'))return;d.parts=d.parts.filter(p=>p[0]!==r);d.n=d.parts.reduce((t,p)=>t+p[1],0);delete d.shared}commit(o.x,+amount.value,o.jc==='—'?'':o.jc)}}}
  fill();syncTruck()
  if(pendingPick&&customer){const pp=pendingPick;pendingPick=null;const i=options.findIndex(o=>o.x[5]===pp.id&&(o.jc===pp.jc||!pp.jc));const k=i>=0?i:options.findIndex(o=>o.x[5]===pp.id);if(k>=0){choice.value=String(k);search.value=options[k].label;preview();amount.focus()}}
  if(customer&&sql){
