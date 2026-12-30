@@ -15,14 +15,15 @@ function calc(j){const conv=num(S.setup?.conv??8);const rev=j.rate!=null?num(j.q
  const cv=num(j.kg)*conv,cost=paper!=null?paper+cv:null,m=rev!=null&&cost!=null?rev-cost:null;
  const waste=num(j.kg_std)>0&&j.kg!=null?(num(j.kg)/num(j.kg_std)-1)*100:null;
  const flag=j.kg==null?'No reel data yet':num(j.kg_norate)>0?'Paper rate missing: '+(j.norate||''):(waste!=null&&Math.abs(waste)>30)?'Check paper data (shared reels?)':j.rate==null?'Selling rate missing':'';
- return {...j,rev,paper,cv,cost,m,mp:m!=null&&rev?m/rev*100:null,mb:m!=null&&num(j.qty)?m/num(j.qty):null,waste,flag};}
+ const bad=waste!=null&&Math.abs(waste)>30;
+ return {...j,bad,rev,paper,cv,cost,m,mp:m!=null&&rev?m/rev*100:null,mb:m!=null&&num(j.qty)?m/num(j.qty):null,waste,flag};}
 
 function rows(){const q=S.q.trim().toLowerCase();return (S.jobs||[]).map(calc).filter(r=>(!q||[r.wo,r.jc,r.item,r.customer,r.model].join(' ').toLowerCase().includes(q))&&(S.only==='all'||(S.only==='loss'&&r.m!=null&&r.m<0)||(S.only==='flag'&&r.flag)));}
-function totals(rs){const ok=rs.filter(r=>r.m!=null);const t={n:rs.length,ok:ok.length,rev:0,paper:0,cv:0,m:0,kg:0,std:0};ok.forEach(r=>{t.rev+=r.rev;t.paper+=r.paper;t.cv+=r.cv;t.m+=r.m;});rs.forEach(r=>{if(r.kg!=null&&num(r.kg_std)>0&&Math.abs(r.waste)<=30){t.kg+=num(r.kg);t.std+=num(r.kg_std);}});return t;}
+function totals(rs){const ok=rs.filter(r=>r.m!=null&&!r.bad);const t={n:rs.length,ok:ok.length,rev:0,paper:0,cv:0,m:0,kg:0,std:0};ok.forEach(r=>{t.rev+=r.rev;t.paper+=r.paper;t.cv+=r.cv;t.m+=r.m;});rs.forEach(r=>{if(r.kg!=null&&num(r.kg_std)>0&&Math.abs(r.waste)<=30){t.kg+=num(r.kg);t.std+=num(r.kg_std);}});return t;}
 
 function kpis(rs){const t=totals(rs),mp=t.rev?t.m/t.rev*100:null,w=t.std?(t.kg/t.std-1)*100:null;
  const k=(v,l,cls='')=>`<div class="jc-k ${cls}"><b>${v}</b><span>${l}</span></div>`;
- return `<div class="jc-kpis">${k(inr(t.rev),'Revenue · '+t.ok+' of '+t.n+' jobs costed')}${k(inr(t.paper),'Paper cost')}${k(inr(t.cv),'Conversion')}${k(inr(t.m),'Margin',t.m<0?'neg':'pos')}${k(pct(mp),'Margin %',mp!=null&&mp<0?'neg':'')}${k(pct(w),'Paper used vs BOM')}</div>`;}
+ return `<div class="jc-kpis">${k(inr(t.rev),'Revenue · '+t.ok+' of '+t.n+' jobs counted')}${k(inr(t.paper),'Paper cost')}${k(inr(t.cv),'Conversion')}${k(inr(t.m),'Margin',t.m<0?'neg':'pos')}${k(pct(mp),'Margin %',mp!=null&&mp<0?'neg':'')}${k(pct(w),'Paper used vs BOM')}</div>`;}
 
 function jobsTable(rs){if(!rs.length)return '<div class="jc-card jc-empty">No jobs in this filter.</div>';
  return `<div class="jc-wrap"><table class="jc-t"><thead><tr><th>Date</th><th>JC / WO</th><th>Customer · Item</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Revenue</th><th class="r">Paper kg<br><small>actual / BOM</small></th><th class="r">Paper ₹</th><th class="r">Conv ₹</th><th class="r">Margin ₹</th><th class="r">Margin %</th><th class="r">₹ / box</th></tr></thead><tbody>
@@ -32,18 +33,22 @@ function jobsTable(rs){if(!rs.length)return '<div class="jc-card jc-empty">No jo
  <td class="r">${r.rev!=null?inr(r.rev):'—'}</td><td class="r">${r.kg!=null?fmt(r.kg):'—'}<div class="s">${fmt(r.kg_std)}${r.waste!=null?' · '+(r.waste>0?'+':'')+r.waste.toFixed(1)+'%':''}</div></td>
  <td class="r">${r.paper!=null?inr(r.paper):'—'}</td><td class="r">${r.kg!=null?inr(r.cv):'—'}</td><td class="r b">${r.m!=null?inr(r.m):'—'}</td><td class="r b">${pct(r.mp)}</td><td class="r">${r.mb!=null?'₹'+r.mb.toFixed(2):'—'}</td></tr>`).join('')}</tbody></table></div>`;}
 
-function groupTable(rs,key,label){const g=new Map();rs.filter(r=>r.m!=null).forEach(r=>{const k=key(r);const x=g.get(k)||{k,n:0,qty:0,rev:0,cost:0,m:0};x.n++;x.qty+=num(r.qty);x.rev+=r.rev;x.cost+=r.cost;x.m+=r.m;g.set(k,x);});
+function groupTable(rs,key,label){const g=new Map();rs.filter(r=>r.m!=null&&!r.bad).forEach(r=>{const k=key(r);const x=g.get(k)||{k,n:0,qty:0,rev:0,cost:0,m:0};x.n++;x.qty+=num(r.qty);x.rev+=r.rev;x.cost+=r.cost;x.m+=r.m;g.set(k,x);});
  const list=[...g.values()].sort((a,b)=>(a.m/a.rev)-(b.m/b.rev));if(!list.length)return '<div class="jc-card jc-empty">No costed jobs yet — enter paper rates first.</div>';
  return `<div class="jc-wrap"><table class="jc-t"><thead><tr><th>${label}</th><th class="r">Jobs</th><th class="r">Qty</th><th class="r">Revenue</th><th class="r">Cost</th><th class="r">Margin ₹</th><th class="r">Margin %</th></tr></thead><tbody>
  ${list.map(x=>`<tr class="${x.m<0?'loss':''}"><td>${esc(x.k)}</td><td class="r">${x.n}</td><td class="r">${fmt(x.qty)}</td><td class="r">${inr(x.rev)}</td><td class="r">${inr(x.cost)}</td><td class="r b">${inr(x.m)}</td><td class="r b">${pct(x.m/x.rev*100)}</td></tr>`).join('')}</tbody></table></div><p class="jc-note">Lowest margin first. Only fully costed jobs are counted.</p>`;}
 
 function ratesTab(){const st=S.setup;if(!st)return '<div class="jc-card">Loading…</div>';
- const cur=(sh,bf)=>{const r=(st.rates||[]).find(x=>x.shade===sh&&x.bf===bf);return r?r:null;};
- return `<div class="jc-card"><h3>Paper rates (₹ per kg)</h3><p class="jc-note">Grades used in the last 60 days, most-used first. Enter this week's rate and the date it applies from. A job uses the latest rate dated on or before its reel consumption date. Needs the Production Manager PIN.</p>
- <div class="jc-bar"><label>Rate applies from <input type="date" id="jcEff" value="${esc(iso(new Date()))}"></label><label>Conversion ₹ per kg <input type="number" id="jcConv" step="0.5" min="0" value="${esc(st.conv)}"></label></div>
- <div class="jc-wrap"><table class="jc-t"><thead><tr><th>Shade</th><th>BF</th><th class="r">Used, 60 days (kg)</th><th class="r">Current rate</th><th>From</th><th>New rate ₹/kg</th></tr></thead><tbody>
- ${(st.grades||[]).map((g,i)=>{const c=cur(g.shade,g.bf);return `<tr><td>${esc(g.shade)}</td><td>${esc(g.bf||'—')}</td><td class="r">${fmt(g.kg)}</td><td class="r">${c?'₹'+num(c.rate).toFixed(2):'<span class="fl">not set</span>'}</td><td>${c?esc(dmy(c.eff)):''}</td><td><input class="jc-in" type="number" step="0.01" min="0" data-i="${i}" placeholder="${c?num(c.rate).toFixed(2):''}"></td></tr>`;}).join('')}</tbody></table></div>
- <div class="jc-bar"><label>Manager PIN <input type="password" id="jcPin" autocomplete="off" inputmode="numeric"></label><button type="button" class="jc-btn main" id="jcSave">Save rates</button><span class="jc-msg">${esc(S.msg)}</span></div></div>`;}
+ const cur=(sh,bf)=>(st.rates||[]).find(x=>x.shade===sh&&x.bf===bf)||null;
+ const grades=[...(st.grades||[])];(st.rates||[]).forEach(x=>{if(!grades.some(g=>g.shade===x.shade&&g.bf===x.bf))grades.push({shade:x.shade,bf:x.bf,kg:0});});S.gl=grades;
+ const ed=S.edit;
+ return `<div class="jc-card"><div class="jc-rh"><h3>Paper rates (₹ per kg)</h3>${ed?'':'<button type="button" class="jc-btn main" id="jcEdit">Edit rate list</button>'}</div>
+ <p class="jc-note">Current rate for each paper grade, from the latest purchase bill (landed rate) unless changed here. A job uses the latest rate dated on or before its reel consumption date. Conversion cost: <b>₹${esc(st.conv)} per kg</b>.</p>
+ ${ed?`<div class="jc-bar"><label>New rate applies from <input type="date" id="jcEff" value="${esc(iso(new Date()))}"></label><label>Conversion ₹ per kg <input type="number" id="jcConv" step="0.5" min="0" value="${esc(st.conv)}"></label></div>`:''}
+ <div class="jc-wrap"><table class="jc-t"><thead><tr><th>Shade</th><th>BF</th><th class="r">Used, 60 days (kg)</th><th class="r">Rate ₹/kg</th><th>Since</th><th>Source</th>${ed?'<th>New rate ₹/kg</th>':''}</tr></thead><tbody>
+ ${grades.map((g,i)=>{const c=cur(g.shade,g.bf);return `<tr><td>${esc(g.shade)}</td><td>${esc(g.bf||'—')}</td><td class="r">${fmt(g.kg)}</td><td class="r b">${c?'₹'+num(c.rate).toFixed(2):'<span class="fl">not set</span>'}</td><td>${c?esc(dmy(c.eff)):''}</td><td class="s">${c?esc(c.note||c.by||''):''}</td>${ed?`<td><input class="jc-in" type="number" step="0.01" min="0" data-i="${i}" placeholder="${c?num(c.rate).toFixed(2):''}"></td>`:''}</tr>`;}).join('')}</tbody></table></div>
+ ${ed?`<div class="jc-bar"><label>Manager PIN <input type="password" id="jcPin" autocomplete="off" inputmode="numeric"></label><button type="button" class="jc-btn main" id="jcSave">Save changes</button><button type="button" class="jc-btn" id="jcCancel">Cancel</button></div><p class="jc-note">Fill only the grades that changed; empty boxes keep their current rate.</p>`:''}
+ <span class="jc-msg">${esc(S.msg)}</span></div>`;}
 
 function html(){const head=`<div class="jc-top"><h2>Job Costing</h2><span class="jc-sub">Job-wise estimated profit: revenue minus actual paper and conversion cost</span></div>`;
  if(S.err)return head+`<div class="jc-card jc-err">Could not load: ${esc(S.err)} <button type="button" class="jc-btn" id="jcLoad">Try again</button></div>`;
@@ -59,7 +64,7 @@ function html(){const head=`<div class="jc-top"><h2>Job Costing</h2><span class=
  if(!S.setup?.sales_rows)h+=`<div class="jc-note">Selling rate: BOM rate is used until sales invoice rates are linked from the ERP.</div>`;
  h+=kpis(rs);
  h+=S.tab==='jobs'?jobsTable(rs):S.tab==='cust'?groupTable(rs,r=>r.customer||'—','Customer'):groupTable(rs,r=>(r.item||'')+' · '+(r.model||''),'Item');
- h+=`<p class="jc-note">Jobs by corrugation date. Paper = ERP reel consumption of the job. "Paper used vs BOM" leaves out jobs that differ by more than 30% (shared or not yet synced reels).</p>`;
+ h+=`<p class="jc-note">Jobs by corrugation date. Paper = ERP reel consumption of the job. Totals leave out jobs whose paper differs from BOM by more than 30% (shared or not yet synced reels); they stay in the list, marked.</p>`;
  return h;}
 
 function xls(){const rs=rows();const hd=['Date','JC','WO','Customer','Item','Model','Qty','Rate','Rate source','Revenue','Paper kg','BOM paper kg','Paper vs BOM %','Paper cost','Conversion','Margin','Margin %','Margin per box','Note'];
@@ -73,9 +78,11 @@ function bind(){const r=S.root,$=s=>r.querySelector(s);
  if($('#jcOnly'))$('#jcOnly').onchange=e=>{S.only=e.target.value;draw();};
  if($('#jcQ'))$('#jcQ').oninput=e=>{S.q=e.target.value;clearTimeout(S.t);S.t=setTimeout(()=>{draw();const q=r.querySelector('#jcQ');if(q){q.focus();q.setSelectionRange(q.value.length,q.value.length);}},300);};
  if($('#jcXls'))$('#jcXls').onclick=xls;
- if($('#jcSave'))$('#jcSave').onclick=async e=>{const g=S.setup.grades||[],rates=[];r.querySelectorAll('.jc-in').forEach(i=>{if(i.value!=='')rates.push({shade:g[+i.dataset.i].shade,bf:g[+i.dataset.i].bf,rate:i.value});});
+ if($('#jcEdit'))$('#jcEdit').onclick=()=>{S.edit=true;S.msg='';draw();};
+ if($('#jcCancel'))$('#jcCancel').onclick=()=>{S.edit=false;S.msg='';draw();};
+ if($('#jcSave'))$('#jcSave').onclick=async e=>{const g=S.gl||[],rates=[];r.querySelectorAll('.jc-in').forEach(i=>{if(i.value!=='')rates.push({shade:g[+i.dataset.i].shade,bf:g[+i.dataset.i].bf,rate:i.value});});
   e.target.disabled=true;try{const res=await rpc('cost_setup_save',{p_pin:$('#jcPin').value,p_eff:$('#jcEff').value,p_rates:rates,p_conv:num($('#jcConv').value),p_by:S.user||''});
-  if(!res||res.ok===false)throw Error(res&&res.err||'Not saved');S.msg='Saved '+res.saved+' rate(s).';S.setup=await rpc('cost_setup_get',{});await loadJobs();}catch(err){S.msg=err.message;}draw();};}
+  if(!res||res.ok===false)throw Error(res&&res.err||'Not saved');S.msg='Saved '+res.saved+' rate(s).';S.edit=false;S.setup=await rpc('cost_setup_get',{});await loadJobs();}catch(err){S.msg=err.message;}draw();};}
 
 function draw(){if(!S.root)return;S.root.innerHTML=html();bind();}
 async function loadJobs(){S.jobs=await rpc('job_costing',{p_from:S.from,p_to:S.to});}
@@ -89,7 +96,7 @@ const CSS=`.jc-root{max-width:1500px;color:#1f2d3a}.jc-top{display:flex;flex-wra
 .jc-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:10px 0}.jc-k{background:#fff;border-radius:12px;padding:12px 14px;box-shadow:0 1px 3px rgba(0,0,0,.08);border-top:4px solid #1f4e78;display:flex;flex-direction:column}.jc-k b{font-size:21px}.jc-k span{font-size:12.5px;color:#5d6b74}.jc-k.pos{border-top-color:#1e6b35}.jc-k.neg{border-top-color:#c62828}.jc-k.neg b{color:#c62828}
 .jc-wrap{overflow-x:auto;background:#fff;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}.jc-t{width:100%;border-collapse:collapse;font-size:13px}.jc-t th{background:#f3e5d8;text-align:left;padding:8px;font-size:12px;white-space:nowrap;vertical-align:bottom}.jc-t td{border-top:1px solid #eef1f4;padding:7px 8px;vertical-align:top}
 .jc-t .r{text-align:right;white-space:nowrap}.jc-t .b{font-weight:700}.jc-t .s{color:#6b7780;font-size:11.5px}.jc-t tr.loss td{background:#fdecec}.jc-t tr.loss .b{color:#b42318}.fl{color:#b45309;font-size:11.5px;font-weight:600}.jc-in{width:110px;padding:6px;border:1px solid #d5dde5;border-radius:6px}
-.jc-alert{background:#fff4e5;border-left:4px solid #e08a00;padding:10px 14px;border-radius:8px;margin:8px 0;font-size:13.5px}.jc-note{color:#5d6b74;font-size:12.5px;margin:8px 2px}`;
+.jc-alert{background:#fff4e5;border-left:4px solid #e08a00;padding:10px 14px;border-radius:8px;margin:8px 0;font-size:13.5px}.jc-note{color:#5d6b74;font-size:12.5px;margin:8px 2px}.jc-rh{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.jc-t td.s{color:#6b7780;font-size:11.5px}`;
 export function mountJobCost(el,opts){if(!el)return;S.root=el;S.user=(opts&&opts.user)||'';el.classList.add('jc-root');
  if(!document.getElementById('jcCss')){const st=document.createElement('style');st.id='jcCss';st.textContent=CSS;document.head.appendChild(st);}
  draw();load();}
