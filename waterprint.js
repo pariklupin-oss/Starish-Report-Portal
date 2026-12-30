@@ -100,7 +100,10 @@ function print(head,rows,foot,T){const tr=(c,t)=>'<tr>'+c.map((v,i)=>`<${t} clas
 async function load(){S.busy=true;S.err='';draw();
  try{const end=today(),q=type=>S.api('exportReports',{from:START,to:end,type,shift:'All',review:'All statuses',includeHistory:false});
   const lim=fetch(URL_+'alert_limits_get',{method:'POST',headers:{apikey:KEY_,Authorization:'Bearer '+KEY_,'Content-Type':'application/json'},body:'{}'}).then(r=>r.ok?r.json():null).catch(()=>null);
-  const [w,p,l]=await Promise.all([q('Water Meter'),q('Printing Production'),lim]);
+  // From 28-12-2026 the automatic printing report fills days that have no supervisor printing report.
+  const auto=import('./printlive.js?v=1').then(m=>m.autoColourRows('2026-12-28',end)).catch(()=>[]);
+  const [w,p,l,au]=await Promise.all([q('Water Meter'),q('Printing Production'),lim,auto]);
+  const have=new Set(((p&&p.reports)||[]).filter(live).map(r=>r.date));if(p)p.reports=[...(p.reports||[]),...au.filter(r=>!have.has(r.date))];
   if(l){S.per=Number(l.limits?.WM_PRINTING_CC?.std)||60;S.orange=l.orange||10;S.red=l.red||25;}
   S.days=buildDays((w&&w.reports)||[],(p&&p.reports)||[],S.per,end);S.loaded=true;}
  catch(e){S.err='Could not load: '+e.message;}
