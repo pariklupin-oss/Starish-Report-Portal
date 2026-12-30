@@ -1162,7 +1162,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  function commitShared(x,n,jc,other){
  if(n<2)return alert('Qty must be at least 2 to share between two vehicles.')
  const id=x[5],d=plan.mark[id]||{}
- const a=Math.ceil(n/2),parts=partsOf(x).filter(([v])=>v&&v!==activeV&&v!==other)
+ const a=Math.ceil(n/2),parts=partsOf(x).filter(([v])=>v&&v!==activeV&&v!==other&&!(d.shared||[]).includes(v))
  parts.push([activeV,a],[other,n-a])
  const total=parts.reduce((t,p)=>t+p[1],0)
  if(!plan.rows.some(r=>r[5]===id))plan.rows.push(x)
