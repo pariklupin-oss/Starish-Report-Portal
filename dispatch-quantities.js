@@ -1039,7 +1039,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  <form id="pickForm" class="bar pick"><label>3 · Item name / Job card / Code<input autocomplete="off" type="search" id="lookup" placeholder="Item, job card or code"></label>
  <select hidden id="choice"></select>
  <label>Load Qty<input id="amount" type="number" min="1" step="1" required></label>
- <label>Vehicles<select id="also"><option value="">This vehicle only</option></select></label>
+ <label>Also load in (2nd vehicle)<select id="also"><option value="">No – this vehicle only</option></select></label><label id="also2L" hidden>2nd vehicle number<select id="also2"><option value="">Number later</option></select><input id="also2x" placeholder="Other vehicle number" hidden></label>
  <button id="put">Add item</button></form><div hidden class="matches" role="listbox" id="itemList"></div><div id="moreMatches"></div><div id="catalogStatus" role="status"></div><div id="detail"></div></div>`
  const trip=$('trip'),reg=$('reg'),party=$('party'),search=$('lookup'),choice=$('choice'),amount=$('amount')
  for(const v of [...new Set([...routes.keys(),activeV])].sort((a,b)=>a-b)){
@@ -1122,7 +1122,10 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  }
  $('nextTrip').disabled=!loaded.length
  $('nextTrip').onclick=()=>{if(simple&&$('amount').value)return alert('Add or update the item first.');activeV=Math.max(...routes.keys())+1;slot={v:activeV};draw();$('reg').focus()}
- {const al=$('also');[...routes.keys()].filter(v=>v!==activeV).sort((a,b)=>a-b).forEach(v=>al.add(new Option('+ V'+v+' (shared, qty not fixed)',v)));al.add(new Option('+ New vehicle (shared, qty not fixed)','new'))}
+ {const al=$('also');[...routes.keys()].filter(v=>v!==activeV).sort((a,b)=>a-b).forEach(v=>al.add(new Option('V'+v+(plan.plates?.[groupKey(customer,v)]?' · '+plan.plates[groupKey(customer,v)]:''),v)));al.add(new Option('New vehicle','new'))
+  const a2=$('also2'),a2L=$('also2L'),a2x=$('also2x');for(const [plate,size] of presetVehicles)a2.add(new Option(plate+' · '+size,plate));a2.add(new Option('Other transport','other'))
+  const sync2=()=>{const v=al.value;a2L.hidden=!v;if(!v)return;const other=v==='new'?null:+v,cur=other?plan.plates?.[groupKey(customer,other)]||'':'';const pre=presetVehicles.find(([pl])=>pl===plateId(cur));a2.value=pre?pre[0]:cur?'other':'';a2x.hidden=a2.value!=='other';a2x.value=pre?'':cur}
+  al.onchange=sync2;a2.onchange=()=>{a2x.hidden=a2.value!=='other'};al._sync=sync2}
  $('unplaced').textContent=remaining.length?remaining.length+' items need assignment. Select their customer or open All items to review.':''
  $('lines').hidden=false;$('tripTitle').hidden=!customer;$('cargo').closest('table').hidden=!customer
  if(!customer)$('lookup').placeholder='Item, job card or code — customer fills itself'
@@ -1167,6 +1170,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  plan.mark[id]={...d,n:total,parts:parts.sort((p,q)=>p[0]-q[0]),shared:[activeV,other].sort((p,q)=>p-q),v:null,physical:'Not checked'}
  plan.card??={};if(jc)plan.card[id]=jc
  plan.printFlags??={};plan.printFlags[id]=true
+ {const a2=$('also2'),no=a2.value==='other'?$('also2x').value.trim():a2.value;plan.plates??={};if(no)plan.plates[groupKey(customer,other)]=no}
  plan.plates??={};plan.plates[key]=reg.value.trim()
  slot={v:activeV,customer,number:reg.value};plan.approved='';save();queuePlan();draw();$('lookup').focus()
  }
@@ -1200,7 +1204,7 @@ export function mount(host,owner,fetchRows,back,fetchDay,fetchProduction,readJob
  const {x,jc}=o,old=part(x),parts=partsOf(x)
  amount.value=old||parts.find(p=>!p[0])?.[1]||''
  if(old)$('put').textContent='Update qty'
- {const d=plan.mark[x[5]],al=$('also');if(d?.shared&&d.shared.includes(activeV)){const o=d.shared.find(v=>v!==activeV);amount.value=d.parts.filter(p=>d.shared.includes(p[0])).reduce((t,p)=>t+p[1],0);if(![...al.options].some(op=>op.value===String(o)))al.add(new Option('+ V'+o+' (shared, qty not fixed)',o));al.value=String(o)}else al.value=''}
+ {const d=plan.mark[x[5]],al=$('also');if(d?.shared&&d.shared.includes(activeV)){const o=d.shared.find(v=>v!==activeV);amount.value=d.parts.filter(p=>d.shared.includes(p[0])).reduce((t,p)=>t+p[1],0);if(![...al.options].some(op=>op.value===String(o)))al.add(new Option('V'+o,o));al.value=String(o)}else al.value='';al._sync&&al._sync()}
  metrics(x,jc).forEach((val,i)=>{const span=document.createElement('span');span.className=colDefs[i][0];span.textContent=colDefs[i][1]+' '+val+'   ·   ';info.append(span)})
  info.append(parts.map(([v,q])=>(v?'V'+v:'Unassigned')+' × '+q).join(' / '))
  syncTruck()
