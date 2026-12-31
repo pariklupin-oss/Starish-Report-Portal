@@ -1,6 +1,6 @@
 /* Printing Plan (28-12-2026, v3): daily machine-wise printing plan from pending jobs.
    Jobs = Printing Buffer (boards ready) first, then jobs still pending at Corrugation.
-   Machine: planner's pick > plan rules (shared order, on/off) > supervisor's last machine > approved BOM change > ERP BOM > auto.
+   Machine: planner's pick > machine size limits (31-12-2026) > plan rules (shared order, on/off) > supervisor's last machine > approved BOM change > ERP BOM > auto.
    Order on each machine: Priority jobs first, then colour groups with the least ink change (see colourOrder). Speed = median boards/hour, last 45 days.
    Supabase: printing_plan(), printing_plan_done(), printing_plan_extra(items), print_plan_set, print_plan_prio_set, print_plan_rules_set. */
 const URL_='https://axgyeppfrcmhwrpxztvv.supabase.co/rest/v1/rpc/',KEY_='sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT';
@@ -11,10 +11,17 @@ async function rpc(fn,body){const r=await fetch(URL_+fn,{method:'POST',headers:{
 const JF='JF MACHINE',SM='SMARTTECH MACHINE',NW='NEW MACHINE',MC=[JF,SM,NW],SHORT={[JF]:'JF',[SM]:'SMARTTECH',[NW]:'NEW'};
 const FALLBACK={[JF]:5000,[SM]:4000,[NW]:500};
 const SRC={pick:'Planner',sup:'Supervisor (last time)',bom:'BOM change',erp:'ERP BOM',auto:'Auto'};
+/* Machine limits given by the Plant Head (31-12-2026): size = joint flap + 2 x (L + W) (the printing/creasing size in the route card remark), flap = longest flap.
+   JF and SMARTTECH take size up to 2600 mm and flap up to 270 mm; everything above goes to NEW, whose flap limit is 400 mm. */
+const LIM={size:2600,flap:270,newFlap:400};
+const overLim=s=>num(s.cut_mm)>LIM.size?`Size ${fmt(s.cut_mm)} mm is above ${LIM.size} → NEW`:num(s.flap_mm)>LIM.flap?`Flap ${fmt(s.flap_mm)} mm is above ${LIM.flap} → NEW`:'';
+const inLim=s=>num(s.cut_mm)>0&&s.flap_mm!=null&&!overLim(s);
+/* warning when the chosen machine cannot take the job */
+const limWarn=j=>{const s=j.spec||{};if(num(s.flap_mm)>LIM.newFlap)return `Flap ${fmt(s.flap_mm)} mm: above the limit of every machine (${LIM.newFlap} mm)`;return j.m!==NW&&overLim(s)?overLim(s).replace(' → NEW','')+', too big for '+SHORT[j.m]:'';};
 /* plan rules — first rule that matches decides the machine */
 const RULES=[
  {id:'die',  m:JF,label:'Die item → JF',t:(j,s)=>!!s.die},
- {id:'cut',  m:NW,label:'Cut length above 2500 mm → NEW',t:(j,s)=>num(s.cut_mm)>2500},
+ {id:'plain',m:SM,label:'No printing, only creasing / slotting, size up to 2600 mm → SMARTTECH',t:(j,s)=>plainOf(s)&&num(s.cut_mm)>0&&num(s.cut_mm)<=LIM.size},
  {id:'board',m:JF,label:'Printed board item → JF',t:(j,s)=>!!s.board},
  {id:'p3big',m:SM,label:'3 ply, 5000+ boards, height below 200 mm → SMARTTECH',t:(j,s)=>num(s.ply)===3&&num(j.pend_boards)>=5000&&num(s.h_mm)>0&&num(s.h_mm)<200},
  {id:'p3',   m:JF,label:'3 ply box → JF',t:(j,s)=>num(s.ply)===3},
@@ -72,10 +79,12 @@ function plan(){const d=S.data;if(!d)return null;const c=S.cfg,R=rulesCfg();
  const load={};MC.forEach(m=>load[m]={h:0,list:[]});
  for(const j of jobs){const it=String(j.item||'').trim().toUpperCase(),k=d.machines?.[it]||{},pick=d.picks?.[j.wo];let m='',src='',rule='';
   if(pick&&normMc(pick.m)){m=normMc(pick.m);src='pick';}
+  else if(overLim(j.spec)){m=NW;src='limit';rule=overLim(j.spec);}
   else{for(const id of R.order){if(R.off.includes(id))continue;const r=RULES.find(x=>x.id===id);if(r&&r.t(j,j.spec)){m=r.m;src='rule';rule=r.label;break;}}}
-  if(!m){if(normMc(k.sup)){m=normMc(k.sup);src='sup';}else if(normMc(k.bom)){m=normMc(k.bom);src='bom';}else if(normMc(k.erp)){m=normMc(k.erp);src='erp';}
-   else if(normMc(j.machine)===NW){m=NW;src='erp';}
-   else{src='auto';m=(j.oversize||j.ptype==='Large'||num(j.board_l_ft)>6.5)?NW:(load[JF].h<=load[SM].h?JF:SM);}}
+  const ok=v=>normMc(v)&&!(normMc(v)===NW&&inLim(j.spec));
+  if(!m){if(ok(k.sup)){m=normMc(k.sup);src='sup';}else if(ok(k.bom)){m=normMc(k.bom);src='bom';}else if(ok(k.erp)){m=normMc(k.erp);src='erp';}
+   else if(ok(j.machine)&&normMc(j.machine)===NW){m=NW;src='erp';}
+   else{src='auto';m=!inLim(j.spec)&&(j.oversize||j.ptype==='Large'||num(j.board_l_ft)>6.5)?NW:(load[JF].h<=load[SM].h?JF:SM);}}
   const boards=num(j.pend_boards);load[m].h+=boards/speed(m)+num(c.setup)/60;load[m].list.push({...j,m,src,rule,boards});}
  /* sequence + times per machine */
  for(const m of MC){const L=load[m],pr=L.list.filter(j=>j.prio).sort((a,b)=>a.prio-b.prio||arr(a,b)),pool=L.list.filter(j=>!j.prio).sort(arr);
@@ -87,7 +96,7 @@ function plan(){const d=S.data;if(!d)return null;const c=S.cfg,R=rulesCfg();
 
 function statusTxt(j){if(j.status==='corr')return '<span class="pp-tag pp-corr">Corrugation pending'+(j.plan_date?' · plan '+esc(dd(j.plan_date)):'')+'</span>';
  return '<span class="pp-tag '+(num(j.age_h)>=24?'pp-old':'pp-buf')+'">'+(j.started?'Started · ':'In buffer · ')+esc(ageTxt(j.age_h))+'</span>';}
-function specTxt(j){const s=j.spec||{},a=[];if(s.ply)a.push(s.ply+' ply');if(s.h_mm)a.push('H '+fmt(s.h_mm));if(s.cut_mm)a.push('Cut '+fmt(s.cut_mm));
+function specTxt(j){const s=j.spec||{},a=[];if(s.ply)a.push(s.ply+' ply');if(s.h_mm)a.push('H '+fmt(s.h_mm));if(s.cut_mm)a.push('Size '+fmt(s.cut_mm));if(s.flap_mm!=null)a.push(num(s.flap_mm)?'Flap '+fmt(s.flap_mm):'No flap');
  let h=a.length?'<div class="pp-s">'+esc(a.join(' · '))+'</div>':'';
  if(s.die)h+='<span class="pp-chip pp-die" title="'+esc(s.die_txt||'')+'">Die</span>';if(s.board)h+='<span class="pp-chip">Board</span>';
  h+=s.colours?'<span class="pp-chip pp-col">'+esc(s.colours)+(s.ncol?' ('+s.ncol+')':'')+'</span>':(S.data?.spec?'<span class="pp-chip pp-unk">Colour not known</span>':'');
@@ -110,12 +119,12 @@ function machineTable(m,L){const c=S.cfg,list=L.list.filter(j=>S.show==='all'||j
   <td><b>JC ${esc(j.jc)}</b><div class="pp-s">${esc(j.wo)}</div></td>
   <td>${esc(j.customer)}<div class="pp-s">${esc(j.item)} · ${esc(j.model)}</div>${specTxt(j)}</td><td class="r">${fmt(j.boards)}${num(j.ups)>1?'<div class="pp-s">'+fmt(j.pend_box)+' box</div>':''}</td>
   <td class="r">${fmt(j.pallets)}${j.ptype?'<div class="pp-s">'+esc(j.ptype)+'</div>':''}</td><td>${statusTxt(j)}</td>
-  <td><select class="pp-sel" data-wo="${esc(j.wo)}">${MC.map(x=>`<option value="${x}"${x===j.m?' selected':''}>${SHORT[x]}</option>`).join('')}</select><div class="pp-s">${esc(j.src==='rule'?'Rule: '+j.rule:SRC[j.src])}</div></td>
+  <td><select class="pp-sel" data-wo="${esc(j.wo)}">${MC.map(x=>`<option value="${x}"${x===j.m?' selected':''}>${SHORT[x]}</option>`).join('')}</select><div class="pp-s">${esc(j.src==='rule'?'Rule: '+j.rule:j.src==='limit'?j.rule:SRC[j.src])}</div>${limWarn(j)?'<div class="pp-s pp-red"><b>'+esc(limWarn(j))+'</b></div>':''}</td>
   <td class="r">${hm(j.tot)}</td><td>${clock(c.start,j.from)} – ${clock(c.start,j.to)}${j.today?'':'<div class="pp-s pp-red">next day</div>'}</td></tr>`;});
  return h+'</tbody></table></div>'+dn+'</div>';}
 
 function rulesPanel(){const R=S.draft||rulesCfg();
- return `<div class="pp-card pp-rules"><h3>Plan rules (shared for everyone)</h3><p class="pp-s">The first rule that matches a job decides its machine. Use ↑ ↓ to change the order, untick to switch a rule off. A machine you pick in the Machine dropdown always wins over the rules.</p>
+ return `<div class="pp-card pp-rules"><h3>Plan rules (shared for everyone)</h3><p class="pp-s">Machine limits come first: size above ${LIM.size} mm or flap above ${LIM.flap} mm goes to NEW (flap limit ${LIM.newFlap} mm). After that the first rule that matches a job decides its machine. Use ↑ ↓ to change the order, untick to switch a rule off. A machine you pick in the Machine dropdown always wins over the rules.</p>
  <ol>${R.order.map((id,i)=>{const r=RULES.find(x=>x.id===id);return `<li><label><input type="checkbox" class="pp-ron" data-id="${id}"${R.off.includes(id)?'':' checked'}> ${esc(r.label)}</label> <button type="button" class="pp-mini" data-up="${i}"${i?'':' disabled'}>↑</button><button type="button" class="pp-mini" data-dn="${i}"${i<R.order.length-1?'':' disabled'}>↓</button></li>`;}).join('')}</ol>
  <label class="pp-cb"><input type="checkbox" id="ppColour"${R.colour?' checked':''}> Colour-wise planning: same colours together, next the colour that needs the least ink change (untick for first-come order)</label>
  <div class="pp-rb"><button type="button" class="pp-btn pp-main" id="ppRSave">Save rules</button><button type="button" class="pp-btn" id="ppRReset">Default order</button><button type="button" class="pp-btn" id="ppRClose">Close</button></div></div>`;}
@@ -138,7 +147,7 @@ function html(){const d=S.data,c=S.cfg;
   ${MC.map(m=>`<div class="pp-kc"><b>${hm(Math.min(L[m].h,999))}</b><span>${SHORT[m]} load · ${L[m].list.length} jobs</span></div>`).join('')}</div>`;
  if(!d.spec)h+='<div class="pp-note pp-red">Plan rules and colours need the SQL file Printing_Plan_Rules.sql to be run once.</div>';
  else if(noCol)h+=`<div class="pp-note">${noCol} job(s): colour not read from the ERP BOM yet — the Admin PC BOM sync reads it (planned items first). Until then these jobs stay at the end.</div>`;
- if(auto)h+=`<div class="pp-note">${auto} job(s) matched no rule and have no machine history — machine was picked automatically (big boards → NEW, others → JF/SMARTTECH by load).</div>`;
+ if(auto)h+=`<div class="pp-note">${auto} job(s) matched no rule and have no machine history — machine was picked automatically (JF / SMARTTECH by load; NEW only when the size is not known and the board is big).</div>`;
  h+=MC.map(m=>machineTable(m,L[m])).join('');const nm=doneRows('');if(nm.length)h+=`<div class="pp-card">${doneTable(nm,'✓ Completed — machine not selected in the app')}</div>`;if(d.done===null)h+='<div class="pp-note">Completed jobs list needs the SQL file Printing_Plan_Done.sql to be run once.</div>';
  h+=`<div class="pp-note">Order on each machine: Priority 1, 2, 3… first; then colour groups. Colours that have boards ready come first, and the next group is the one that needs the fewest new inks. Inside a colour: boards ready first, then first-come. No-printing jobs are last. Time = boards ÷ machine speed + setup. Grey rows don't fit in today's hours.</div>`;
  return h;}
@@ -147,7 +156,7 @@ function printSheet(){const L=plan();if(!L)return;const c=S.cfg,d=S.data;
  const pages=MC.map(m=>{const list=L[m].list.filter(j=>j.today);if(!list.length)return '';
   return `<section><h1>Printing Plan — ${SHORT[m]} — ${esc(dd(d.today))}</h1><p>Start ${esc(c.start)} · ${list.length} jobs · ${fmt(list.reduce((a,j)=>a+j.boards,0))} boards · Speed ${fmt(speed(m))} boards/h</p>
   <table><thead><tr><th>#</th><th>JC</th><th>WO</th><th>Customer</th><th>Item</th><th>Colour</th><th>Boards</th><th>Pallets</th><th>Status</th><th>Plan time</th><th>Actual qty</th><th>Start</th><th>End</th><th>Remarks</th></tr></thead><tbody>
-  ${list.map((j,i)=>{const g=rulesCfg().colour&&grpInfo(list,i);return (g?`<tr class="g"><td colspan="14"><b>${esc(g.name)}</b> · ${g.n} jobs · ${fmt(g.boards)} boards${g.fresh.length?' · Change ink: '+esc(g.fresh.map(cap).join(', ')):''}</td></tr>`:'')+`<tr><td>${i+1}${j.prio?' <b>P'+j.prio+'</b>':''}</td><td><b>${esc(j.jc)}</b></td><td>${esc(j.wo)}</td><td>${esc(String(j.customer||'').slice(0,26))}</td><td>${esc(j.item)}<br><small>${esc(String(j.model||'').slice(0,38))}</small></td><td>${esc(j.spec?.colours||'')}</td><td>${fmt(j.boards)}</td><td>${fmt(j.pallets)}</td><td>${j.status==='corr'?'Corr. pending':'In buffer'}</td><td>${clock(c.start,j.from)}–${clock(c.start,j.to)}</td><td></td><td></td><td></td><td></td></tr>`;}).join('')}
+  ${list.map((j,i)=>{const g=rulesCfg().colour&&grpInfo(list,i);return (g?`<tr class="g"><td colspan="14"><b>${esc(g.name)}</b> · ${g.n} jobs · ${fmt(g.boards)} boards${g.fresh.length?' · Change ink: '+esc(g.fresh.map(cap).join(', ')):''}</td></tr>`:'')+`<tr><td>${i+1}${j.prio?' <b>P'+j.prio+'</b>':''}</td><td><b>${esc(j.jc)}</b></td><td>${esc(j.wo)}</td><td>${esc(String(j.customer||'').slice(0,26))}</td><td>${esc(j.item)}<br><small>${esc(String(j.model||'').slice(0,38))}${j.spec?.cut_mm?'<br>Size '+fmt(j.spec.cut_mm)+(num(j.spec.flap_mm)?' · Flap '+fmt(j.spec.flap_mm):''):''}</small></td><td>${esc(j.spec?.colours||'')}</td><td>${fmt(j.boards)}</td><td>${fmt(j.pallets)}</td><td>${j.status==='corr'?'Corr. pending':'In buffer'}</td><td>${clock(c.start,j.from)}–${clock(c.start,j.to)}</td><td></td><td></td><td></td><td></td></tr>`;}).join('')}
   </tbody></table><div class="sig"><span>Prepared by: ____________</span><span>Supervisor: ____________</span><span>Printing incharge: ____________</span></div></section>`;}).join('');
  const w=window.open('','_blank');if(!w){alert('Please allow pop-ups to print the plan sheet.');return;}
  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Printing Plan ${esc(dd(d.today))}</title><style>
