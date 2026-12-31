@@ -1,4 +1,4 @@
-/* Boardline Stops (30-12-2026, v3: reason can be set and added from the portal): time of 7+ min between two Corrugation jobs on the same production day (06:00 to 06:00).
+/* Boardline Stops (30-12-2026, v3: reason can be set and added from the portal): time of more than 10 min (was 7) between two Corrugation jobs on the same production day (06:00 to 06:00).
    Reason is asked in the Production app from 30-12-2026. Supabase: corr_stop_report(p_from,p_to). */
 const URL_='https://axgyeppfrcmhwrpxztvv.supabase.co/rest/v1/rpc/',KEY_='sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -10,7 +10,7 @@ const KIND={bd:'Breakdown',idle:'Idle',setup:'Setup',planned:'Planned',miss:'Rea
 const S={reasons:null,saving:{},msg:'',root:null,from:iso(new Date(Date.now()-6*864e5)),to:iso(new Date()),d:null,tab:'stops',busy:false,err:'',only:'all'};
 
 function tables(){const d=S.d;if(!d)return null;
- if(S.tab==='days'){const L=d.days||[];return {head:['Production day','Jobs','Run time','Stops (7+ min)','Stop time','Reason missing','First start','Last end'],rows:L.map(x=>[dmy(x.day),x.jobs,hm(x.run),x.stops,hm(x.stop),x.miss,tm(x.first),tm(x.last)]),cls:L.map(x=>x.miss?'warn':''),num:[1,3,5]};}
+ if(S.tab==='days'){const L=d.days||[];return {head:['Production day','Jobs','Run time','Stops (over 10 min)','Stop time','Reason missing','First start','Last end'],rows:L.map(x=>[dmy(x.day),x.jobs,hm(x.run),x.stops,hm(x.stop),x.miss,tm(x.first),tm(x.last)]),cls:L.map(x=>x.miss?'warn':''),num:[1,3,5]};}
  if(S.tab==='reasons'){const L=d.reasons||[];return {head:['Reason','Type','Stops','Total time','Minutes'],rows:L.map(x=>[x.reason,KIND[x.cat]||x.cat,x.n,hm(x.min),fmt(x.min)]),cls:L.map(x=>x.cat==='miss'?'bad':x.cat==='bd'?'warn':''),num:[2,4]};}
  let L=d.gaps||[];if(S.only==='miss')L=L.filter(x=>x.cat==='miss');if(S.only==='bd')L=L.filter(x=>x.cat==='bd');L=[...L].reverse();
  return {head:['Production day','Stopped from','To','Minutes','Next job (JC)','Reason','Type','Note'],rows:L.map(x=>[dmy(x.day),tm(x.from),tm(x.to),x.min,x.jc||'',x.reason||'Reason missing',KIND[x.cat]||x.cat,x.note||'']),cls:L.map(x=>x.cat==='miss'?'bad':x.cat==='bd'?'warn':''),num:[3]};}
@@ -22,7 +22,7 @@ function stopsTable(){let L=S.d.gaps||[];if(S.only==='miss')L=L.filter(x=>x.cat=
   return `<tr class="${x.cat==='miss'?'bad':x.cat==='bd'?'warn':''}" data-k="${esc(k)}"><td>${esc(dmy(x.day))}</td><td>${esc(tm(x.from))}</td><td>${esc(tm(x.to))}</td><td class="r">${esc(x.min)}</td><td>${esc(x.jc||'')}</td>
   <td><select class="bs-rs"><option value="">${x.cat==='miss'?'— Reason missing —':'— Choose —'}</option>${R.map(z=>`<option value="${esc(z.code)}"${z.code===c?' selected':''}>${esc(z.name)}</option>`).join('')}<option value="__new">➕ Add new reason…</option></select><div class="s">${x.cat!=='miss'?esc(KIND[x.cat]||''):''}</div></td>
   <td><input class="bs-nt" maxlength="200" placeholder="Note (optional)" value="${esc(x.note||'')}"></td><td><button type="button" class="bs-btn bs-sv"${S.saving[k]?' disabled':''}>${S.saving[k]?'…':'Save'}</button></td></tr>`;}).join('')}</tbody></table></div>${S.msg?`<p class="bs-msg">${esc(S.msg)}</p>`:''}`;}
-function html(){const d=S.d;let h=`<div class="bs-top"><h2>Boardline Stops</h2><span class="bs-sub">Gaps of 7 minutes or more between two corrugation jobs, with the reason entered in the Production app</span></div>`;
+function html(){const d=S.d;let h=`<div class="bs-top"><h2>Boardline Stops</h2><span class="bs-sub">Gaps of more than 10 minutes between two corrugation jobs, with the reason entered in the Production app</span></div>`;
  if(S.err)return h+`<div class="bs-card bs-err">Could not load: ${esc(S.err)} <button type="button" class="bs-btn" id="bsLoad">Try again</button></div>`;
  h+=`<div class="bs-tabs">${[['stops','All stops'],['reasons','By reason'],['days','By day']].map(([k,l])=>`<button type="button" data-t="${k}" class="${S.tab===k?'on':''}">${l}</button>`).join('')}</div>`;
  h+=`<div class="bs-bar"><label>From <input type="date" id="bsFrom" value="${esc(S.from)}"></label><label>To <input type="date" id="bsTo" value="${esc(S.to)}"></label><button type="button" class="bs-btn" id="bsLoad">${S.busy?'Loading…':'Load'}</button>
@@ -30,7 +30,7 @@ function html(){const d=S.d;let h=`<div class="bs-top"><h2>Boardline Stops</h2><
  if(!d)return h+'<div class="bs-card">Loading…</div>';
  const g=d.gaps||[],tot=g.reduce((a,x)=>a+num(x.min),0),miss=g.filter(x=>x.cat==='miss'),bd=g.filter(x=>x.cat==='bd').reduce((a,x)=>a+num(x.min),0),run=(d.days||[]).reduce((a,x)=>a+num(x.run),0);
  const k=(v,l,c='')=>`<div class="bs-k ${c}"><b>${v}</b><span>${l}</span></div>`;
- h+=`<div class="bs-kpis">${k(g.length,'Stops of 7+ min')}${k(hm(tot),'Total stop time','warn')}${k(hm(bd),'Breakdown time','bad')}${k(miss.length+' ('+hm(miss.reduce((a,x)=>a+num(x.min),0))+')','Reason missing',miss.length?'bad':'ok')}${k(hm(run),'Boardline run time')}</div>`;
+ h+=`<div class="bs-kpis">${k(g.length,'Stops over '+(d.limit||10)+' min')}${k(hm(tot),'Total stop time','warn')}${k(hm(bd),'Breakdown time','bad')}${k(miss.length+' ('+hm(miss.reduce((a,x)=>a+num(x.min),0))+')','Reason missing',miss.length?'bad':'ok')}${k(hm(run),'Boardline run time')}</div>`;
  const t=tables();if(S.tab==='stops'){h+=stopsTable();h+=`<p class="bs-note">Choose a reason for any stop and press Save. Saved reasons show here and in the Production app at once.</p>`;}else h+=t.rows.length?`<div class="bs-wrap"><table class="bs-t"><thead><tr>${t.head.map((x,i)=>`<th class="${t.num.includes(i)?'r':''}">${esc(x)}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r,ri)=>`<tr class="${t.cls[ri]}">${r.map((c,i)=>`<td class="${t.num.includes(i)?'r':''}">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<div class="bs-card">No stops in these dates.</div>';
  h+=`<p class="bs-note">Production day runs 06:00 to 06:00. Reasons are asked in the Production app from ${dmy(d.asked_from)}; stops before that show as "Reason missing". "A job in between is not entered yet" also stays missing until that job is entered.</p>`;
  return h;}
