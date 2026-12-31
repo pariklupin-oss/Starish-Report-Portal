@@ -13,7 +13,7 @@ const T=s=>Date.parse(s.length===16?s+':00Z':s),iso=t=>new Date(t).toISOString()
 const addDay=(s,n)=>new Date(T(s+'T00:00')+n*864e5).toISOString().slice(0,10),short=m=>m.replace(' MACHINE','');
 export const prodDay=now=>new Date(now-6*36e5).toISOString().slice(0,10);
 const shiftOf=(t,day)=>t<T(day+'T18:30')?'Day':'Night';
-const colKey=c=>c==='No printing'?'':String(c||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean).sort().join('+');
+const colKey=c=>c==='No printing'?'':[...new Set(String(c||'').split(',').map(x=>x.toLowerCase().replace(/[.\-_]+/g,' ').replace(/\s+/g,' ').trim().replace(/^(std|standard) /,'').replace(/\bgeen\b/,'green')).filter(Boolean))].sort().join('+');
 
 // Fixed reasons plus the ones added by supervisors (print_stop_reason_list)
 const setList=l=>{for(const x of l||[])REASONS[x.code]=[x.name,x.cat,x.on!==false];};
