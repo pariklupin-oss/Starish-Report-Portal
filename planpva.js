@@ -97,6 +97,11 @@ async function photo(file){const el=S.root;S.msg=S.err='';const say=t=>{const b=
  try{say('Opening the photo…');const r=await readPlanPhoto(file,say);if(!r.rows.length)throw Error('No JC numbers could be read. Send the original planning sheet image, straight and clear.');
   const date=r.date||today(),erp=await rpc('corr_plan_lookup',{p_date:date,p_jcs:r.rows.map(x=>x.jc)});
   S.edit={date,read:r.date,src:'photo',rows:r.rows.map(x=>{const e=erp[x.jc],o=checkRow(x,e);return {...o,customer:e?e.customer:'',item:e?e.item:''};})};
+  // 02-01-2027: job cards planned in ERP for this date but not read from the photo (e.g. 1-digit JC) are added, marked to check
+  try{const have=new Set(S.edit.rows.map(x=>String(x.jc))),miss=((await rpc('corr_plan_erp_jobs',{p_date:date}))||[]).filter(j=>!have.has(String(j)));
+   if(miss.length){const e2=await rpc('corr_plan_lookup',{p_date:date,p_jcs:miss});
+    for(const j of miss){const e=e2[j]||{},q=n(e.qty),u=n(e.ups)||null,cut=q&&u?Math.round(q/u):null,cl=n(e.cl)||null;
+     S.edit.rows.push({jc:String(j),customer:e.customer||'',item:e.item||'',flute:'',deckle:n(e.deckle)||null,ups:u,cl,cut,box:q||null,mtrs:cut&&cl?Math.round(cut*cl/1000):null,joint:'',loading:false,why:'Not read from the photo — added from the ERP plan of this date. Check qty or remove.'});}}}catch(x){console.warn('erp jobs',x);}
   const old=await rpc('corr_pva_data',{p_from:date,p_to:date});S.edit.exists=(old.plan||[]).length;}
  catch(e){S.err=e.message;}
  draw();}
