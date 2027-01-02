@@ -11,17 +11,19 @@ async function rpc(fn,body){const r=await fetch(URL_+fn,{method:'POST',headers:{
 const JF='JF MACHINE',SM='SMARTTECH MACHINE',NW='NEW MACHINE',MC=[JF,SM,NW],SHORT={[JF]:'JF',[SM]:'SMARTTECH',[NW]:'NEW'};
 const FALLBACK={[JF]:5000,[SM]:4000,[NW]:500};
 const SRC={pick:'Planner',sup:'Supervisor (last time)',bom:'BOM change',erp:'ERP BOM',auto:'Auto'};
-/* Machine limits given by the Plant Head (31-12-2026): size = joint flap + 2 x (L + W) (the printing/creasing size in the route card remark), flap = longest flap.
-   JF and SMARTTECH take size up to 2600 mm and flap up to 270 mm; everything above goes to NEW, whose flap limit is 400 mm. */
-const LIM={size:2600,flap:270,newFlap:400};
-const overLim=s=>num(s.cut_mm)>LIM.size?`Size ${fmt(s.cut_mm)} mm is above ${LIM.size} → NEW`:num(s.flap_mm)>LIM.flap?`Flap ${fmt(s.flap_mm)} mm is above ${LIM.flap} → NEW`:'';
-const inLim=s=>num(s.cut_mm)>0&&s.flap_mm!=null&&!overLim(s);
+/* Machine limits given by the Plant Head (02-01-2027, after talking to the supervisor). Size = joint flap + 2 x (L + W) (the printing/creasing size in the route card remark), flap = longest flap.
+   JF and SMARTTECH: size up to 2450 mm; flap up to 281 mm on JF, 270 mm on SMARTTECH. NEW: size above 2450 up to 3500 mm, flap up to 500 mm. */
+const LIM={[JF]:{size:2450,flap:281},[SM]:{size:2450,flap:270},[NW]:{size:3500,flap:500}};
+const why=(s,m)=>{const a=num(s.cut_mm),f=num(s.flap_mm),L=LIM[m];return a>L.size?`Size ${fmt(a)} mm is above ${fmt(L.size)}`:f>L.flap?`Flap ${fmt(f)} mm is above ${L.flap}`:'';};
+/* machine forced by the limits: NEW when neither JF nor SMARTTECH can take it, JF when only SMARTTECH cannot */
+const limOf=s=>why(s,JF)?{m:NW,t:why(s,JF)+' → NEW'}:why(s,SM)?{m:JF,t:why(s,SM)+' (SMARTTECH) → JF'}:null;
+const inLim=s=>num(s.cut_mm)>0&&s.flap_mm!=null&&!why(s,JF);
 /* warning when the chosen machine cannot take the job */
-const limWarn=j=>{const s=j.spec||{};if(num(s.flap_mm)>LIM.newFlap)return `Flap ${fmt(s.flap_mm)} mm: above the limit of every machine (${LIM.newFlap} mm)`;return j.m!==NW&&overLim(s)?overLim(s).replace(' → NEW','')+', too big for '+SHORT[j.m]:'';};
+const limWarn=j=>{const s=j.spec||{},w=why(s,j.m);return !w?'':j.m===NW?w+': the limit of NEW, no machine can take it':w+', too big for '+SHORT[j.m];};
 /* plan rules — first rule that matches decides the machine */
 const RULES=[
  {id:'die',  m:JF,label:'Die item → JF',t:(j,s)=>!!s.die},
- {id:'plain',m:SM,label:'No printing, only creasing / slotting, size up to 2600 mm → SMARTTECH',t:(j,s)=>plainOf(s)&&num(s.cut_mm)>0&&num(s.cut_mm)<=LIM.size},
+ {id:'plain',m:SM,label:'No printing, only creasing / slotting, size up to 2450 mm → SMARTTECH',t:(j,s)=>plainOf(s)&&num(s.cut_mm)>0&&num(s.cut_mm)<=LIM[SM].size},
  {id:'board',m:JF,label:'Printed board item → JF',t:(j,s)=>!!s.board},
  {id:'p3big',m:SM,label:'3 ply, 5000+ boards, height below 200 mm → SMARTTECH',t:(j,s)=>num(s.ply)===3&&num(j.pend_boards)>=5000&&num(s.h_mm)>0&&num(s.h_mm)<200},
  {id:'p3',   m:JF,label:'3 ply box → JF',t:(j,s)=>num(s.ply)===3},
@@ -79,7 +81,7 @@ function plan(){const d=S.data;if(!d)return null;const c=S.cfg,R=rulesCfg();
  const load={};MC.forEach(m=>load[m]={h:0,list:[]});
  for(const j of jobs){const it=String(j.item||'').trim().toUpperCase(),k=d.machines?.[it]||{},pick=d.picks?.[j.wo];let m='',src='',rule='';
   if(pick&&normMc(pick.m)){m=normMc(pick.m);src='pick';}
-  else if(overLim(j.spec)){m=NW;src='limit';rule=overLim(j.spec);}
+  else if(limOf(j.spec)){const x=limOf(j.spec);m=x.m;src='limit';rule=x.t;}
   else{for(const id of R.order){if(R.off.includes(id))continue;const r=RULES.find(x=>x.id===id);if(r&&r.t(j,j.spec)){m=r.m;src='rule';rule=r.label;break;}}}
   const ok=v=>normMc(v)&&!(normMc(v)===NW&&inLim(j.spec));
   if(!m){if(ok(k.sup)){m=normMc(k.sup);src='sup';}else if(ok(k.bom)){m=normMc(k.bom);src='bom';}else if(ok(k.erp)){m=normMc(k.erp);src='erp';}
@@ -124,7 +126,7 @@ function machineTable(m,L){const c=S.cfg,list=L.list.filter(j=>S.show==='all'||j
  return h+'</tbody></table></div>'+dn+'</div>';}
 
 function rulesPanel(){const R=S.draft||rulesCfg();
- return `<div class="pp-card pp-rules"><h3>Plan rules (shared for everyone)</h3><p class="pp-s">Machine limits come first: size above ${LIM.size} mm or flap above ${LIM.flap} mm goes to NEW (flap limit ${LIM.newFlap} mm). After that the first rule that matches a job decides its machine. Use ↑ ↓ to change the order, untick to switch a rule off. A machine you pick in the Machine dropdown always wins over the rules.</p>
+ return `<div class="pp-card pp-rules"><h3>Plan rules (shared for everyone)</h3><p class="pp-s">Machine limits come first: JF and SMARTTECH take size up to ${LIM[JF].size} mm and flap up to ${LIM[JF].flap} mm (JF) / ${LIM[SM].flap} mm (SMARTTECH). Above that the job goes to NEW (size up to ${LIM[NW].size} mm, flap up to ${LIM[NW].flap} mm). After that the first rule that matches a job decides its machine. Use ↑ ↓ to change the order, untick to switch a rule off. A machine you pick in the Machine dropdown always wins over the rules.</p>
  <ol>${R.order.map((id,i)=>{const r=RULES.find(x=>x.id===id);return `<li><label><input type="checkbox" class="pp-ron" data-id="${id}"${R.off.includes(id)?'':' checked'}> ${esc(r.label)}</label> <button type="button" class="pp-mini" data-up="${i}"${i?'':' disabled'}>↑</button><button type="button" class="pp-mini" data-dn="${i}"${i<R.order.length-1?'':' disabled'}>↓</button></li>`;}).join('')}</ol>
  <label class="pp-cb"><input type="checkbox" id="ppColour"${R.colour?' checked':''}> Colour-wise planning: same colours together, next the colour that needs the least ink change (untick for first-come order)</label>
  <div class="pp-rb"><button type="button" class="pp-btn pp-main" id="ppRSave">Save rules</button><button type="button" class="pp-btn" id="ppRReset">Default order</button><button type="button" class="pp-btn" id="ppRClose">Close</button></div></div>`;}
