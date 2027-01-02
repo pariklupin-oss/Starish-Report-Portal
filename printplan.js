@@ -12,8 +12,8 @@ const JF='JF MACHINE',SM='SMARTTECH MACHINE',NW='NEW MACHINE',MC=[JF,SM,NW],SHOR
 const FALLBACK={[JF]:5000,[SM]:4000,[NW]:500};
 const SRC={pick:'Planner',sup:'Supervisor (last time)',bom:'BOM change',erp:'ERP BOM',auto:'Auto'};
 /* Machine limits given by the Plant Head (02-01-2027, after talking to the supervisor). Size = joint flap + 2 x (L + W) (the printing/creasing size in the route card remark), flap = longest flap.
-   JF and SMARTTECH: size up to 2450 mm; flap up to 281 mm on JF, 270 mm on SMARTTECH. NEW: size above 2450 up to 3500 mm, flap up to 500 mm. */
-const LIM={[JF]:{size:2450,flap:281},[SM]:{size:2450,flap:270},[NW]:{size:3500,flap:500}};
+   JF and SMARTTECH: size up to 2450 mm; flap up to 281 mm on JF, 270 mm on SMARTTECH. NEW: size above 2450 up to 3500 mm, flap up to 480 mm. */
+const LIM={[JF]:{size:2450,flap:281},[SM]:{size:2450,flap:270},[NW]:{size:3500,flap:480}};
 const why=(s,m)=>{const a=num(s.cut_mm),f=num(s.flap_mm),L=LIM[m];return a>L.size?`Size ${fmt(a)} mm is above ${fmt(L.size)}`:f>L.flap?`Flap ${fmt(f)} mm is above ${L.flap}`:'';};
 /* machine forced by the limits: NEW when neither JF nor SMARTTECH can take it, JF when only SMARTTECH cannot */
 const limOf=s=>why(s,JF)?{m:NW,t:why(s,JF)+' → NEW'}:why(s,SM)?{m:JF,t:why(s,SM)+' (SMARTTECH) → JF'}:null;
