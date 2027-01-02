@@ -12,18 +12,19 @@ const JF='JF MACHINE',SM='SMARTTECH MACHINE',NW='NEW MACHINE',MC=[JF,SM,NW],SHOR
 const FALLBACK={[JF]:5000,[SM]:4000,[NW]:500};
 const SRC={pick:'Planner',sup:'Supervisor (last time)',bom:'BOM change',erp:'ERP BOM',auto:'Auto'};
 /* Machine limits given by the Plant Head (02-01-2027, after talking to the supervisor). Size = joint flap + 2 x (L + W) (the printing/creasing size in the route card remark), flap = longest flap.
-   JF and SMARTTECH: size up to 2450 mm; flap up to 281 mm on JF, 270 mm on SMARTTECH. NEW: size above 2450 up to 3500 mm, flap up to 480 mm. */
+   JF and SMARTTECH: size up to 2450 mm; flap up to 281 mm on JF, 270 mm on SMARTTECH. NEW: size above 2450 up to 3500 mm, flap up to 480 mm.
+   Above the limits of NEW the job is done by hand: it is listed under MANUAL and takes no machine time. */
 const LIM={[JF]:{size:2450,flap:281},[SM]:{size:2450,flap:270},[NW]:{size:3500,flap:480}};
 const why=(s,m)=>{const a=num(s.cut_mm),f=num(s.flap_mm),L=LIM[m];return a>L.size?`Size ${fmt(a)} mm is above ${fmt(L.size)}`:f>L.flap?`Flap ${fmt(f)} mm is above ${L.flap}`:'';};
 /* machine forced by the limits: NEW when neither JF nor SMARTTECH can take it, JF when only SMARTTECH cannot */
 const limOf=s=>why(s,JF)?{m:NW,t:why(s,JF)+' → NEW'}:why(s,SM)?{m:JF,t:why(s,SM)+' (SMARTTECH) → JF'}:null;
 const inLim=s=>num(s.cut_mm)>0&&s.flap_mm!=null&&!why(s,JF);
 /* warning when the chosen machine cannot take the job */
-const limWarn=j=>{const s=j.spec||{},w=why(s,j.m);return !w?'':j.m===NW?w+': the limit of NEW, no machine can take it':w+', too big for '+SHORT[j.m];};
+const limWarn=j=>{const s=j.spec||{},w=why(s,j.m);return !w?'':j.m===NW?w+': above the limit of NEW, should be MANUAL':w+', too big for '+SHORT[j.m];};
 /* plan rules — first rule that matches decides the machine */
 const RULES=[
  {id:'die',  m:JF,label:'Die item → JF',t:(j,s)=>!!s.die},
- {id:'plain',m:SM,label:'No printing, only creasing / slotting, size up to 2450 mm → SMARTTECH',t:(j,s)=>plainOf(s)&&num(s.cut_mm)>0&&num(s.cut_mm)<=LIM[SM].size},
+ {id:'plain',m:SM,label:'Board item without printing (only creasing), size up to 2450 mm → SMARTTECH',t:(j,s)=>!!s.board&&plainOf(s)&&num(s.cut_mm)>0&&num(s.cut_mm)<=LIM[SM].size},
  {id:'board',m:JF,label:'Printed board item → JF',t:(j,s)=>!!s.board},
  {id:'p3big',m:SM,label:'3 ply, 5000+ boards, height below 200 mm → SMARTTECH',t:(j,s)=>num(s.ply)===3&&num(j.pend_boards)>=5000&&num(s.h_mm)>0&&num(s.h_mm)<200},
  {id:'p3',   m:JF,label:'3 ply box → JF',t:(j,s)=>num(s.ply)===3},
@@ -78,9 +79,10 @@ function plan(){const d=S.data;if(!d)return null;const c=S.cfg,R=rulesCfg();
  const arr=(a,b)=>(a.status===b.status?0:a.status==='buffer'?-1:1)||a.day.localeCompare(b.day)||num(b.pallets)-num(a.pallets)||String(a.wo).localeCompare(String(b.wo));
  jobs.forEach(j=>{j.prio=prioOf(j);j.spec=specOf(j);j.plain=plainOf(j.spec);j.inks=inksOf(j.spec.colours);j.ck=j.plain?'':colKey(j.spec);});
  jobs.sort((a,b)=>((a.prio||99)-(b.prio||99))||arr(a,b));
- const load={};MC.forEach(m=>load[m]={h:0,list:[]});
+ const load={manual:[]};MC.forEach(m=>load[m]={h:0,list:[]});
  for(const j of jobs){const it=String(j.item||'').trim().toUpperCase(),k=d.machines?.[it]||{},pick=d.picks?.[j.wo];let m='',src='',rule='';
   if(pick&&normMc(pick.m)){m=normMc(pick.m);src='pick';}
+  else if(why(j.spec,NW)){load.manual.push({...j,m:'',src:'manual',rule:why(j.spec,NW),boards:num(j.pend_boards)});continue;}
   else if(limOf(j.spec)){const x=limOf(j.spec);m=x.m;src='limit';rule=x.t;}
   else{for(const id of R.order){if(R.off.includes(id))continue;const r=RULES.find(x=>x.id===id);if(r&&r.t(j,j.spec)){m=r.m;src='rule';rule=r.label;break;}}}
   const ok=v=>normMc(v)&&!(normMc(v)===NW&&inLim(j.spec));
@@ -125,8 +127,12 @@ function machineTable(m,L){const c=S.cfg,list=L.list.filter(j=>S.show==='all'||j
   <td class="r">${hm(j.tot)}</td><td>${clock(c.start,j.from)} – ${clock(c.start,j.to)}${j.today?'':'<div class="pp-s pp-red">next day</div>'}</td></tr>`;});
  return h+'</tbody></table></div>'+dn+'</div>';}
 
+/* jobs no machine can take */
+function manualTable(list){if(!list.length)return '';
+ return `<div class="pp-card"><div class="pp-mh"><h3>MANUAL</h3><span class="pp-k"><b>${list.length}</b> job${list.length>1?'s':''} · <b>${fmt(list.reduce((a,j)=>a+j.boards,0))}</b> boards · too big for every machine</span></div><div class="pp-wrap"><table class="pp-t"><thead><tr><th>#</th><th>JC / WO</th><th>Customer · Item</th><th class="r">Boards</th><th class="r">Pallets</th><th>Status</th><th>Why manual</th><th>Machine</th></tr></thead><tbody>${list.map((j,i)=>`<tr><td>${i+1}</td><td><b>JC ${esc(j.jc)}</b><div class="pp-s">${esc(j.wo)}</div></td><td>${esc(j.customer)}<div class="pp-s">${esc(j.item)} · ${esc(j.model)}</div>${specTxt(j)}</td><td class="r">${fmt(j.boards)}${num(j.ups)>1?'<div class="pp-s">'+fmt(j.pend_box)+' box</div>':''}</td><td class="r">${fmt(j.pallets)}</td><td>${statusTxt(j)}</td><td>${esc(j.rule)}</td><td><select class="pp-sel" data-wo="${esc(j.wo)}"><option value="" selected disabled>MANUAL</option>${MC.map(x=>`<option value="${x}">${SHORT[x]}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div></div>`;}
+
 function rulesPanel(){const R=S.draft||rulesCfg();
- return `<div class="pp-card pp-rules"><h3>Plan rules (shared for everyone)</h3><p class="pp-s">Machine limits come first: JF and SMARTTECH take size up to ${LIM[JF].size} mm and flap up to ${LIM[JF].flap} mm (JF) / ${LIM[SM].flap} mm (SMARTTECH). Above that the job goes to NEW (size up to ${LIM[NW].size} mm, flap up to ${LIM[NW].flap} mm). After that the first rule that matches a job decides its machine. Use ↑ ↓ to change the order, untick to switch a rule off. A machine you pick in the Machine dropdown always wins over the rules.</p>
+ return `<div class="pp-card pp-rules"><h3>Plan rules (shared for everyone)</h3><p class="pp-s">Machine limits come first: JF and SMARTTECH take size up to ${LIM[JF].size} mm and flap up to ${LIM[JF].flap} mm (JF) / ${LIM[SM].flap} mm (SMARTTECH). Above that the job goes to NEW (size up to ${LIM[NW].size} mm, flap up to ${LIM[NW].flap} mm); bigger than that is listed under MANUAL. After that the first rule that matches a job decides its machine. Use ↑ ↓ to change the order, untick to switch a rule off. A machine you pick in the Machine dropdown always wins over the rules.</p>
  <ol>${R.order.map((id,i)=>{const r=RULES.find(x=>x.id===id);return `<li><label><input type="checkbox" class="pp-ron" data-id="${id}"${R.off.includes(id)?'':' checked'}> ${esc(r.label)}</label> <button type="button" class="pp-mini" data-up="${i}"${i?'':' disabled'}>↑</button><button type="button" class="pp-mini" data-dn="${i}"${i<R.order.length-1?'':' disabled'}>↓</button></li>`;}).join('')}</ol>
  <label class="pp-cb"><input type="checkbox" id="ppColour"${R.colour?' checked':''}> Colour-wise planning: same colours together, next the colour that needs the least ink change (untick for first-come order)</label>
  <div class="pp-rb"><button type="button" class="pp-btn pp-main" id="ppRSave">Save rules</button><button type="button" class="pp-btn" id="ppRReset">Default order</button><button type="button" class="pp-btn" id="ppRClose">Close</button></div></div>`;}
@@ -135,7 +141,7 @@ function html(){const d=S.data,c=S.cfg;
  const head=`<div class="pp-top"><h2>Printing Plan</h2><span class="pp-sub">Daily plan for JF / SMARTTECH / NEW from pending jobs — priority first, then colour-wise so that ink is changed the least</span></div>`;
  if(S.err)return head+`<div class="pp-card pp-err">Could not load: ${esc(S.err)} <button type="button" class="pp-btn" id="ppLoad">Try again</button></div>`;
  if(!d)return head+'<div class="pp-card">Loading…</div>';
- const L=plan(),all=MC.flatMap(m=>L[m].list),bufJ=all.filter(j=>j.status==='buffer'),corrJ=all.filter(j=>j.status==='corr'),auto=all.filter(j=>j.src==='auto').length,noCol=all.filter(j=>!j.ck&&!j.plain).length;
+ const L=plan(),all=[...MC.flatMap(m=>L[m].list),...L.manual],bufJ=all.filter(j=>j.status==='buffer'),corrJ=all.filter(j=>j.status==='corr'),auto=all.filter(j=>j.src==='auto').length,noCol=all.filter(j=>!j.ck&&!j.plain).length;
  let h=head+`<div class="pp-fresh">Plan date <b>${esc(dd(d.today))}</b> · updated ${esc(String(d.now||'').slice(11))} · last Printing entry <b>${esc(dd(d.last_print))} ${esc(String(d.last_print||'').slice(11))}</b></div>
  <div class="pp-bar"><label>Hours per machine per day <input id="ppHours" type="number" min="1" max="24" step="0.5" value="${esc(c.hours)}"></label>
   <label>Setup per job (min) <input id="ppSetup" type="number" min="0" max="120" step="5" value="${esc(c.setup)}"></label>
@@ -150,7 +156,7 @@ function html(){const d=S.data,c=S.cfg;
  if(!d.spec)h+='<div class="pp-note pp-red">Plan rules and colours need the SQL file Printing_Plan_Rules.sql to be run once.</div>';
  else if(noCol)h+=`<div class="pp-note">${noCol} job(s): colour not read from the ERP BOM yet — the Admin PC BOM sync reads it (planned items first). Until then these jobs stay at the end.</div>`;
  if(auto)h+=`<div class="pp-note">${auto} job(s) matched no rule and have no machine history — machine was picked automatically (JF / SMARTTECH by load; NEW only when the size is not known and the board is big).</div>`;
- h+=MC.map(m=>machineTable(m,L[m])).join('');const nm=doneRows('');if(nm.length)h+=`<div class="pp-card">${doneTable(nm,'✓ Completed — machine not selected in the app')}</div>`;if(d.done===null)h+='<div class="pp-note">Completed jobs list needs the SQL file Printing_Plan_Done.sql to be run once.</div>';
+ h+=MC.map(m=>machineTable(m,L[m])).join('')+manualTable(L.manual);const nm=doneRows('');if(nm.length)h+=`<div class="pp-card">${doneTable(nm,'✓ Completed — machine not selected in the app')}</div>`;if(d.done===null)h+='<div class="pp-note">Completed jobs list needs the SQL file Printing_Plan_Done.sql to be run once.</div>';
  h+=`<div class="pp-note">Order on each machine: Priority 1, 2, 3… first; then colour groups. Colours that have boards ready come first, and the next group is the one that needs the fewest new inks. Inside a colour: boards ready first, then first-come. No-printing jobs are last. Time = boards ÷ machine speed + setup. Grey rows don't fit in today's hours.</div>`;
  return h;}
 
@@ -159,7 +165,7 @@ function printSheet(){const L=plan();if(!L)return;const c=S.cfg,d=S.data;
   return `<section><h1>Printing Plan — ${SHORT[m]} — ${esc(dd(d.today))}</h1><p>Start ${esc(c.start)} · ${list.length} jobs · ${fmt(list.reduce((a,j)=>a+j.boards,0))} boards · Speed ${fmt(speed(m))} boards/h</p>
   <table><thead><tr><th>#</th><th>JC</th><th>WO</th><th>Customer</th><th>Item</th><th>Colour</th><th>Boards</th><th>Pallets</th><th>Status</th><th>Plan time</th><th>Actual qty</th><th>Start</th><th>End</th><th>Remarks</th></tr></thead><tbody>
   ${list.map((j,i)=>{const g=rulesCfg().colour&&grpInfo(list,i);return (g?`<tr class="g"><td colspan="14"><b>${esc(g.name)}</b> · ${g.n} jobs · ${fmt(g.boards)} boards${g.fresh.length?' · Change ink: '+esc(g.fresh.map(cap).join(', ')):''}</td></tr>`:'')+`<tr><td>${i+1}${j.prio?' <b>P'+j.prio+'</b>':''}</td><td><b>${esc(j.jc)}</b></td><td>${esc(j.wo)}</td><td>${esc(String(j.customer||'').slice(0,26))}</td><td>${esc(j.item)}<br><small>${esc(String(j.model||'').slice(0,38))}${j.spec?.cut_mm?'<br>Size '+fmt(j.spec.cut_mm)+(num(j.spec.flap_mm)?' · Flap '+fmt(j.spec.flap_mm):''):''}</small></td><td>${esc(j.spec?.colours||'')}</td><td>${fmt(j.boards)}</td><td>${fmt(j.pallets)}</td><td>${j.status==='corr'?'Corr. pending':'In buffer'}</td><td>${clock(c.start,j.from)}–${clock(c.start,j.to)}</td><td></td><td></td><td></td><td></td></tr>`;}).join('')}
-  </tbody></table><div class="sig"><span>Prepared by: ____________</span><span>Supervisor: ____________</span><span>Printing incharge: ____________</span></div></section>`;}).join('');
+  </tbody></table><div class="sig"><span>Prepared by: ____________</span><span>Supervisor: ____________</span><span>Printing incharge: ____________</span></div></section>`;}).join('')+(L.manual.length?`<section><h1>Printing Plan — MANUAL — ${esc(dd(d.today))}</h1><table><thead><tr><th>#</th><th>JC</th><th>WO</th><th>Customer</th><th>Item</th><th>Colour</th><th>Boards</th><th>Status</th><th>Why manual</th><th>Remarks</th></tr></thead><tbody>${L.manual.map((j,i)=>`<tr><td>${i+1}</td><td><b>${esc(j.jc)}</b></td><td>${esc(j.wo)}</td><td>${esc(j.customer)}</td><td>${esc(j.item)}<br><small>${esc(j.model)}</small></td><td>${esc(j.spec?.colours||'')}</td><td>${fmt(j.boards)}</td><td>${j.status==='corr'?'Corr. pending':'In buffer'}</td><td>${esc(j.rule)}</td><td></td></tr>`).join('')}</tbody></table></section>`:'');
  const w=window.open('','_blank');if(!w){alert('Please allow pop-ups to print the plan sheet.');return;}
  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Printing Plan ${esc(dd(d.today))}</title><style>
  @page{size:A4 landscape;margin:10mm}body{font-family:Arial,sans-serif;color:#000;margin:0}section{page-break-after:always}section:last-child{page-break-after:auto}
