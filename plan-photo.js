@@ -19,6 +19,9 @@ export function parsePlan(words){
  // JC column: the tightest vertical line of 2-4 digit numbers in the left part, wider numbers than the Sl No column
  const cand=W.filter(w=>w.xc<maxX*.2&&/^\d{2,4}$/.test(digits(w.t))),h=med(W.map(w=>w.y1-w.y0))||20;
  let best=[];for(const c of cand){const g=cand.filter(w=>Math.abs(w.xc-c.xc)<h*1.1);const s=g=>g.length+g.filter(w=>digits(w.t).length>=3).length*2;if(s(g)>s(best))best=g;}
+ // 02-01-2027: new month JC numbers start at 1 (JC 2, 3 ... 9) — after the JC column is found, also take its 1-digit numbers
+ if(best.length){const cx=med(best.map(w=>w.xc)),rx=med(best.map(w=>w.x1));
+  best=W.filter(w=>w.xc<maxX*.2&&/^\d{1,4}$/.test(digits(w.t))&&(Math.abs(w.xc-cx)<h*1.1||Math.abs(w.x1-rx)<h*.8));}
  const jc=best.sort((a,b)=>a.yc-b.yc),seen=new Set(),J=jc.filter(w=>{const k=digits(w.t);if(seen.has(k))return false;seen.add(k);return true;});
  if(!J.length)return {date,rows:[]};
  const pitch=med(J.slice(1).map((w,i)=>w.yc-J[i].yc))||h*2,right=Math.max(...J.map(w=>w.x1));

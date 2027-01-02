@@ -2,7 +2,7 @@
    Day wise, week wise (Mon-Sun) and month wise. The plan is filled from a photo of the sheet (plan-photo.js), checked by the person and saved.
    Production day = 08:00 to 08:00 next day. Done = 95% or more of the plan qty (or of the ERP qty when that is lower).
    Boardline mtrs and tonnage (31-12-2026) = the shift totals of the Boardline report, all jobs of the day. A day with a shift report missing uses the job entries x BOM weight, shown with *. */
-import {readPlanPhoto,checkRow} from './plan-photo.js?v=1';
+import {readPlanPhoto,checkRow} from './plan-photo.js?v=2';
 const URL_='https://axgyeppfrcmhwrpxztvv.supabase.co/rest/v1/rpc/',KEY_='sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT',CODE='jobstat.code',START='2026-12-01';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const n=v=>{const x=Number(String(v??'').replace(/,/g,''));return Number.isFinite(x)?x:0;},f0=v=>Math.round(n(v)).toLocaleString('en-IN'),pct=(a,b)=>b?Math.round(a/b*100)+'%':'–';
