@@ -68,7 +68,7 @@ function draw(){const el=S.root;if(!el)return;
  </div></div>`;
  const $=s=>el.querySelector(s);
  $('#wGo').onclick=()=>{S.from=$('#wF').value||S.firstRec||START;S.to=$('#wT').value||S.to;if(S.from<START)S.from=START;draw();};
- $('#wCsv').onclick=()=>csv(L);$('#wPdf').onclick=()=>pdf(L,T);
+ $('#wCsv').onclick=()=>csv(L);$('#wPdf').onclick=()=>pdf(L,T,lastC,avg);
  if($('#wSet'))$('#wSet').onclick=setStock;}
 
 async function setStock(){const day=prompt('Stock point date (YYYY-MM-DD) — the stock in the yard at the START of this day:',iso(new Date()));if(!day)return;
@@ -81,11 +81,13 @@ function csv(L){const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const R=[['D
  L.forEach(x=>R.push([dmy(x.d),DAYS[new Date(x.d+'T00:00:00').getDay()],x.open===null?'':Math.round(x.open),Math.round(x.rec),x.trips,x.hasFuel?Math.round(x.cons):new Date(x.d+'T00:00:00').getDay()===0?'Off (Sun)':'Pending',x.close===null?'':Math.round(x.close),x.anchor?'Stock point '+x.anchor.opening_kg+' kg '+(x.anchor.note||''):''].map(q).join(',')));
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+R.join('\n')],{type:'text/csv'}));a.download=`wood_stock_${S.from}_${S.to}.csv`;a.click();}
 
-function pdf(L,T){if(!L.length){alert('Nothing to print.');return;}
+function pdf(L,T,lastC,avg){if(!L.length){alert('Nothing to print.');return;}
+ const K=(v,l,c)=>`<div class="k"><b${c?' style="color:'+c+'"':''}>${v}</b><span>${l}</span></div>`,last=lastC!==null&&lastC!==undefined&&avg?lastC/avg:null;
+ const kp=`<div class="ks">${K(lastC===null||lastC===undefined?'\u2014':kg(lastC)+' kg','Stock now (closing)')}${K(avg?kg(avg)+' kg':'\u2014','Avg use / day (last 7 entries)')}${K(last!==null?last.toFixed(1)+' days':'\u2014','Stock will last',last!==null&&last<3?'#c62828':'')}${K(kg(T.rec)+' kg','Received ('+T.trips+' trips)')}${K(kg(T.cons)+' kg','Consumed')}</div>`;
  const rows=L.map(x=>{const wd=new Date(x.d+'T00:00:00').getDay();return `<tr${wd===0?' class="sun"':''}${x.anchor?' class="anc"':''}><td>${dmy(x.d)}</td><td>${DAYS[wd]}</td><td class="n">${x.open===null?'':kg(x.open)}</td><td class="n">${x.rec?kg(x.rec):'–'}</td><td class="n">${x.trips||''}</td><td class="n">${x.hasFuel?kg(x.cons):(wd===0?'Off (Sun)':'Pending')}</td><td class="n">${x.close===null?'':kg(x.close)}</td></tr>`;}).join('');
- const h=`<!doctype html><html><head><meta charset="utf-8"><title>Wood Stock Statement ${dmy(S.from)} to ${dmy(S.to)}</title><style>@page{size:A4;margin:12mm}body{font-family:Arial;font-size:11px}h1{font-size:16px;margin:2px 0}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #888;padding:4px 6px}th{background:#4e342e;color:#fff}.n{text-align:right}tr.sun td{background:#fffde7}tr.anc td{background:#e8f5e9}tfoot td{font-weight:700;background:#efebe9}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style></head><body>
+ const h=`<!doctype html><html><head><meta charset="utf-8"><title>Wood Stock Statement ${dmy(S.from)} to ${dmy(S.to)}</title><style>@page{size:A4;margin:12mm}body{font-family:Arial;font-size:11px}h1{font-size:16px;margin:2px 0}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #888;padding:4px 6px}th{background:#4e342e;color:#fff}.n{text-align:right}tr.sun td{background:#fffde7}tr.anc td{background:#e8f5e9}tfoot td{font-weight:700;background:#efebe9}.ks{display:flex;gap:6px;margin:8px 0 2px}.k{flex:1;border:1px solid #bbb;border-top:3px solid #6d4c41;border-radius:6px;padding:6px 8px}.k b{display:block;font-size:14px;color:#4e342e}.k span{font-size:9.5px;color:#555}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style></head><body>
  <b>STARISH AUTOPAC PVT LTD</b><h1>Boiler Wood Stock Statement</h1><div>${dmy(S.from)} to ${dmy(S.to)} · Received ${kg(T.rec)} kg (${T.trips} trips) · Consumed ${kg(T.cons)} kg</div>
- <table><thead><tr><th>Date</th><th>Day</th><th>Opening (kg)</th><th>Received (kg)</th><th>Trips</th><th>Consumption (kg)</th><th>Closing (kg)</th></tr></thead><tbody>${rows}</tbody>
+ ${kp}<table><thead><tr><th>Date</th><th>Day</th><th>Opening (kg)</th><th>Received (kg)</th><th>Trips</th><th>Consumption (kg)</th><th>Closing (kg)</th></tr></thead><tbody>${rows}</tbody>
  <tfoot><tr><td colspan="2">Total</td><td class="n">${L[0].open===null?'':kg(L[0].open)}</td><td class="n">${kg(T.rec)}</td><td class="n">${T.trips}</td><td class="n">${kg(T.cons)}</td><td class="n">${L[L.length-1].close===null?'':kg(L[L.length-1].close)}</td></tr></tfoot></table>
  <p style="font-size:9px;color:#555">Received = Wood Receipt (kanta net). Consumption = Boiler report fuel (Day + Night). Green = stock point (physical count / estimate).</p></body></html>`;
  const w=window.open('','_blank');if(w){w.document.write(h);w.document.close();setTimeout(()=>{w.focus();w.print();},400);}}
